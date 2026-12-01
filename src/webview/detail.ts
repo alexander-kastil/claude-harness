@@ -3,9 +3,10 @@
 import { AGENT_COLORS, HEX_COLOR, MODELS, RENAMABLE, SOURCES, TOOL_FIELDS, agentColorClass, categoryOf, command, editable, isDirty, labelOf, metaOf, pending, pluginOf, readOnly, save, select, state, std, viewOf, vscode } from './core';
 import { confirmAt, showConfirm } from './confirm';
 import { COWORK_ID, coworkDriftTag } from './cowork';
-import { coworkPluginView, mcpStatusParts, renderView, setMode } from './detail-view';
-import { COWORK_GLYPH, aiGroup, el, glyphOf, icon, iconBtn, plural } from './dom';
+import { coworkPluginView, renderView, setMode } from './detail-view';
+import { COWORK_GLYPH, aiGroup, cmd, cmdBar, cmdBox, el, glyphOf, icon, iconBtn, plural } from './dom';
 import { distCommands, sourceTip } from './dist';
+import { gridTable } from './tables';
 import { hideHover } from './hover';
 import { renderMain } from './main';
 import { goBack, historyLabel } from './refs';
@@ -253,6 +254,7 @@ const shortPath = file => String(file || '').replace(/^[a-z]:\\users\\[^\\]+|^\/
 function sourceChip(a) {
   const repo = a.scope !== 'global' && viewOf(a.scope);
   const plugin = a.scope.startsWith('plugin:') ? a.scope.slice('plugin:'.length).split('@')[0] : pluginOf(a);
+  if (a.remote) return el('span', { className: 'dh-source', title: `MCP server ${a.remote.serverName}\nThis skill is served over MCP and cannot be changed here.` }, icon('server'), el('span', {}, a.remote.serverName));
   const [glyph, label, tip] = repo ? [repo.id === COWORK_ID ? COWORK_GLYPH : 'repo', repo.label, repo.path] : plugin ? ['extensions', plugin, `Plugin ${plugin}`] : ['globe', 'Global', 'Global\nYour user folder, for every repository.'];
   return el('span', { className: 'dh-source', title: tip }, icon(glyph), el('span', {}, label));
 }
@@ -274,15 +276,19 @@ function pathLine(file) {
   return el('div', { className: 'path', title: file }, el('span', { className: 'dir' }, ...dir), el('span', { className: 'file' }, name));
 }
 
-// A command in the plan picker's markup (`.view-tab.dg-mode`, see `modeSwitch` in session-common): the glyph (a codicon name
-// or the Claude mark), the label, and the hover card from `title`. `on` marks the choice a toggle stands at.
-export const cmd = (glyph, label, tip, onclick, { on, disabled, cls } = {}) =>
-  el(
-    'button',
-    { type: 'button', className: `view-tab dg-mode${on ? ' active' : ''}${cls ? ` ${cls}` : ''}`, title: tip, 'aria-label': label, 'aria-pressed': on === undefined ? undefined : String(on), disabled, onclick },
-    glyphOf(glyph),
-    el('span', {}, label)
-  );
+// Where a button that is not the header's goes, by what it acts on: a card head takes linkBtn (a quiet link with its icon), the path line
+// under the title takes pathBtn (an icon button with a hover card). The same two for every kind.
+export const linkBtn = (glyph, label, tip, onclick, { disabled } = {}) =>
+  el('button', { type: 'button', className: 'link', title: tip, 'aria-label': label, disabled, onclick }, glyphOf(glyph), el('span', {}, label));
+export const pathBtn = (glyph, label, tip, onclick, { disabled, cls } = {}) =>
+  el('button', { type: 'button', className: `icon-btn path-act${cls ? ` ${cls}` : ''}`, title: tip, 'aria-label': label, disabled, onclick }, glyphOf(glyph));
+
+/** The head actions of an MCP server's Config card: open the file, copy the add command, sync the copies. */
+export const mcpConfigActions = a => [
+  a.file ? linkBtn('go-to-file', 'Open in editor', 'Open in editor\nThe file in a VS Code editor tab.', () => command('openFile', { id: a.id })) : null,
+  a.source !== 'claude.ai' && a.source !== 'plugin' ? linkBtn('copy', 'Copy command', 'Copy as claude mcp add command\nThe command that adds this server, on the clipboard.', () => command('copyMcpAdd', { id: a.id })) : null,
+  syncableMcp(a) ? linkBtn('sync', 'Sync to other copies...', 'Sync to other copies\nPick the version of this server to keep and write that entry into the other files that configure it.', () => (hideHover(), command('syncMcp', { id: a.id }))) : null,
+];
 
 /** Draw with Claude (Redraw once drawn) for a page that can be drawn, to sit in its AI group; none for a page that cannot. */
 export const drawButton = a => {
@@ -298,12 +304,6 @@ export const drawButton = a => {
     ),
     'draw'
   );
-};
-
-// One box of commands, the plan picker's `.dg-modes`; a box without a command is not drawn.
-export const cmdBox = (label, cls, ...items) => {
-  const live = items.flat().filter(Boolean);
-  return live.length ? el('div', { className: `dg-modes${cls ? ` ${cls}` : ''}`, role: 'group', 'aria-label': label }, live) : null;
 };
 
 // Pull to Code: a Code-owned copy in Global or a repo, the target chosen in the same box. Nothing is written into the synced folders.
@@ -351,6 +351,8 @@ const pullBox = a => {
 // the unsaved draft. The same rule on every kind's page; a kind a command does not apply to simply has no such button.
 function commandBar(d, dirty) {
   const a = d.asset;
+  // A markdown page edits from the document card (its Edit link) and opens the file from that card's head; its bar keeps View, and Open in editor only while the form is open.
+  const inCard = d.mode === 'markdown';
   const canRename = RENAMABLE.includes(a.kind) && !readOnly(a);
   const back = state.history.length
     ? cmd('arrow-left', 'Back', `Back to ${historyLabel()}`, goBack)
@@ -362,77 +364,59 @@ function commandBar(d, dirty) {
         ? cmd('arrow-left', 'Back', 'Back to the search results on the home page', () => select(undefined))
         : null;
   const claude = (glyph, label, tip, kind, message) => confirmAt(cmd(glyph, label, tip, () => (hideHover(), vscode.postMessage({ type: message, id: a.id }))), kind);
-  // A server's status sits at the right end of the bar, with Retry; its Sign in joins the bar's AI group.
-  const mcpBar = a.kind === 'mcp' ? mcpStatusParts(a) : null;
   // Claude.ai manages a Cowork item: it can be looked at, and changed on claude.ai only.
   if (a.scope === 'cowork')
-    return el(
-      'div',
-      { className: 'cmd-bar' },
-      cmdBox('Page', '', back),
-      a.file ? cmdBox('File', '', cmd('go-to-file', 'Open in editor', 'Open in editor\nThe file in a VS Code editor tab, read-only: Claude.ai overwrites it on every sync.', () => command('openFile', { id: a.id })), cmd('folder-opened', 'Reveal', 'Reveal in File Explorer\nThe folder that holds the file.', () => command('reveal', { id: a.id }))) : null,
-      cmdBox('Claude.ai', '', cmd('link-external', 'Manage on claude.ai', 'Manage on claude.ai\nManaged by Claude.ai: change it on its settings page.', () => command('openCowork', { target: { skill: 'skills', plugin: 'plugins', mcp: 'connectors' }[a.kind] }))),
-      a.kind === 'skill' || a.kind === 'plugin' ? pullBox(a) : null,
-      mcpBar ? mcpBar.status : null,
-      aiGroup('', drawButton(a), mcpBar ? mcpBar.signIn : null)
-    );
-  return el(
-    'div',
-    { className: 'cmd-bar' },
+    return cmdBar(cmdBox('Page', '', back), aiGroup('', drawButton(a)));
+  return cmdBar(
     cmdBox(
       'Page',
       '',
       back,
-      editable() ? [cmd('eye', 'View', 'View\nThe element as a page.', () => (isDirty() ? (hideHover(), vscode.postMessage({ type: 'select', id: a.id, pending: pending(), view: true })) : setMode('view')), { on: state.detailMode === 'view' }), cmd('edit', 'Edit', 'Edit\nThe element as a form.', () => setMode('edit'), { on: state.detailMode === 'edit' })] : null
+      editable() ? [cmd('eye', 'View', 'View\nThe element as a page.', () => (isDirty() ? (hideHover(), vscode.postMessage({ type: 'select', id: a.id, pending: pending(), view: true })) : setMode('view')), { on: state.detailMode === 'view' }), inCard ? null : cmd('edit', 'Edit', 'Edit\nThe element as a form.', () => setMode('edit'), { on: state.detailMode === 'edit' })] : null
     ),
-    cmdBox('File', '', cmd('go-to-file', 'Open in editor', 'Open in editor\nThe file in a VS Code editor tab.', () => command('openFile', { id: a.id })), cmd('folder-opened', 'Reveal', 'Reveal in File Explorer\nThe folder that holds the file.', () => command('reveal', { id: a.id }))),
     aiGroup(
       '',
-      REVIEWABLE.includes(a.kind)
+      REVIEWABLE.includes(a.kind) && !a.remote
         ? claude('lightbulb-sparkle', 'Edit', `Edit\nA new Claude in a terminal reads ${a.kind === 'plugin' ? "the plugin's manifest and its skills, agents, commands, hooks and servers" : 'this file'}, says what to improve and makes the changes you agree to.`, 'review', 'reviewAsset')
         : null,
-      a.kind === 'skill' && slimOf(a.id)?.findings
+      a.kind === 'skill' && !a.remote && slimOf(a.id)?.findings
         ? claude('fold', 'Slim', "Slim\nA new Claude in a terminal gets the skill's files and what is flagged on this page, and says what to move and cut.", 'slim', 'slimAsset')
         : null,
-      drawButton(a),
-      TRYABLE.includes(a.kind) ? confirmAt(cmd('play', 'Try it', `Try it\nA new Claude in a terminal${a.kind === 'agent' ? ' started as this agent' : ` that runs /${a.name}`}.`, () => (hideHover(), vscode.postMessage({ type: 'tryAsset', id: a.id }))), 'try') : null,
-      mcpBar ? mcpBar.signIn : null
+      a.remote ? null : drawButton(a),
+      TRYABLE.includes(a.kind) && !a.remote ? confirmAt(cmd('play', 'Try it', `Try it\nA new Claude in a terminal${a.kind === 'agent' ? ' started as this agent' : ` that runs /${a.name}`}.`, () => (hideHover(), vscode.postMessage({ type: 'tryAsset', id: a.id }))), 'try') : null,
     ),
-    cmdBox('Source', '', ...(a.kind === 'skill' ? distCommands(a, cmd) : [])),
-    mcpBar ? mcpBar.status : null,
-    cmdBox(
-      'Item',
-      '',
-      a.kind === 'mcp' && a.source !== 'claude.ai' && a.source !== 'plugin' ? cmd('copy', 'Copy command', 'Copy as claude mcp add command\nThe command that adds this server, on the clipboard.', () => command('copyMcpAdd', { id: a.id })) : null,
-      canRename ? cmd('whole-word', 'Rename', 'Rename\nA new name for the file and the element.', () => command('rename', { id: a.id })) : null,
-      canRename ? cmd('copy', 'Duplicate', 'Duplicate\nA copy next to this one.', () => command('duplicate', { id: a.id })) : null,
-      retirable(a) ? confirmAt(cmd('archive', 'Retire', 'Retire this copy\nBack it up, then delete it.', () => command('retire', { id: a.id })), 'panel', 'retire') : null,
-      syncableFromGlobal(a) ? cmd('sync', 'Sync from Global', 'Sync from Global\nOverwrite this repo copy with the Global version. The copy is backed up first.', () => (hideHover(), command('syncFromGlobal', { id: a.id }))) : null,
-      syncableMcp(a) ? cmd('sync', 'Sync to other copies...', 'Sync to other copies\nPick the version of this server to keep and write that entry into the other files that configure it.', () => (hideHover(), command('syncMcp', { id: a.id }))) : null,
-      a.kind === 'skill' && a.scope !== 'global' && !a.scope.startsWith('plugin:')
-        ? confirmAt(cmd('git-merge', 'Consolidate', 'Consolidate\nBring this repo copy up to Global or the plugin it comes from, then retire the repo copy.', () => (hideHover(), vscode.postMessage({ type: 'consolidateAsset', id: a.id }))), 'consolidate')
-        : null,
-      canRename || (a.kind === 'mcp' && a.file && a.jsonPath && !readOnly(a)) ? confirmAt(cmd('trash', 'Delete', 'Delete\nRemove this element.', () => command('delete', { id: a.id })), 'panel', 'delete') : null,
-      a.kind === 'plugin'
-        ? cmd(a.enabled ? 'circle-slash' : 'check', a.enabled ? 'Disable' : 'Enable', a.enabled ? 'Disable\nTurn the plugin off for your user: none of its skills, agents or servers load.' : 'Enable\nTurn the plugin on for your user: its skills, agents and servers load in every session.', () => command('togglePlugin', { id: a.id }))
-        : null,
-      a.kind === 'plugin' ? confirmAt(cmd('trash', 'Uninstall', 'Uninstall plugin\nRemove the plugin from Claude Code.', () => command('uninstallPlugin', { id: a.id })), 'panel', 'uninstall') : null
-    ),
-    editable() && (dirty || state.detailMode === 'edit')
-      ? cmdBox(
-          'Draft',
-          'cmd-draft',
-          confirmAt(cmd(
-            'discard',
-            'Revert',
-            'Revert\nDrop the changes and show the saved element again.',
-            () => (hideHover(), showConfirm({ kind: 'discard', name: a.name, onConfirm: () => ((state.draft = clone(state.detail)), renderMain()) })),
-            { disabled: !dirty }
-          ), 'discard'),
-          cmd('save', 'Save', 'Save\nCtrl+S', save, { disabled: !dirty, cls: 'cmd-save' })
-        )
-      : null
   );
+}
+
+// The buttons at the right end of the path line: they act on the file or the whole item. The content card's own actions (Open in editor on
+// a document, a server's Copy command) sit in that card's head; the origin actions of a skill sit beside its chips in the title row.
+function pathActions(d, dirty) {
+  const a = d.asset;
+  const canRename = RENAMABLE.includes(a.kind) && !readOnly(a);
+  const inCard = d.mode === 'markdown' && state.detailMode !== 'edit';
+  return [
+    a.scope === 'cowork' && a.file ? pathBtn('go-to-file', 'Open in editor', 'Open in editor\nThe file in a VS Code editor tab, read-only: Claude.ai overwrites it on every sync.', () => command('openFile', { id: a.id })) : null,
+    a.scope === 'cowork' && a.file ? pathBtn('folder-opened', 'Reveal', 'Reveal in File Explorer\nThe folder that holds the file.', () => command('reveal', { id: a.id })) : null,
+    a.scope === 'cowork' && a.kind !== 'mcp' ? pathBtn('link-external', 'Manage on claude.ai', 'Manage on claude.ai\nManaged by Claude.ai: change it on its settings page.', () => command('openCowork', { target: { skill: 'skills', plugin: 'plugins', mcp: 'connectors' }[a.kind] })) : null,
+    a.scope === 'cowork' && (a.kind === 'skill' || a.kind === 'plugin') ? pullBox(a) : null,
+    a.scope !== 'cowork' && !a.remote && !inCard && a.kind !== 'mcp' && a.file ? pathBtn('go-to-file', 'Open in editor', 'Open in editor\nThe file in a VS Code editor tab.', () => command('openFile', { id: a.id })) : null,
+    canRename ? pathBtn('whole-word', 'Rename', 'Rename\nA new name for the file and the element.', () => command('rename', { id: a.id })) : null,
+    canRename ? pathBtn('copy', 'Duplicate', 'Duplicate\nA copy next to this one.', () => command('duplicate', { id: a.id })) : null,
+    retirable(a) ? confirmAt(pathBtn('archive', 'Retire', 'Retire this copy\nBack it up, then delete it.', () => command('retire', { id: a.id })), 'panel', 'retire') : null,
+    syncableFromGlobal(a) ? pathBtn('sync', 'Sync from Global', 'Sync from Global\nOverwrite this repo copy with the Global version. The copy is backed up first.', () => (hideHover(), command('syncFromGlobal', { id: a.id }))) : null,
+    a.kind === 'skill' && !a.remote && a.scope !== 'global' && !a.scope.startsWith('plugin:') && a.scope !== 'cowork'
+      ? confirmAt(pathBtn('git-merge', 'Consolidate', 'Consolidate\nBring this repo copy up to Global or the plugin it comes from, then retire the repo copy.', () => (hideHover(), vscode.postMessage({ type: 'consolidateAsset', id: a.id }))), 'consolidate')
+      : null,
+    a.kind === 'plugin' && a.scope !== 'cowork' ? pathBtn(a.enabled ? 'circle-slash' : 'check', a.enabled ? 'Disable' : 'Enable', a.enabled ? 'Disable\nTurn the plugin off for your user: none of its skills, agents or servers load.' : 'Enable\nTurn the plugin on for your user: its skills, agents and servers load in every session.', () => command('togglePlugin', { id: a.id })) : null,
+    a.kind === 'plugin' && a.scope !== 'cowork' ? confirmAt(pathBtn('trash', 'Uninstall', 'Uninstall plugin\nRemove the plugin from Claude Code.', () => command('uninstallPlugin', { id: a.id })), 'panel', 'uninstall') : null,
+    canRename || (a.kind === 'mcp' && a.file && a.jsonPath && !readOnly(a)) ? confirmAt(pathBtn('trash', 'Delete', 'Delete\nRemove this element.', () => command('delete', { id: a.id })), 'panel', 'delete') : null,
+    editable() && (dirty || state.detailMode === 'edit')
+      ? [
+          confirmAt(pathBtn('discard', 'Revert', 'Revert\nDrop the changes and show the saved element again.', () => (hideHover(), showConfirm({ kind: 'discard', name: a.name, onConfirm: () => ((state.draft = clone(state.detail)), renderMain()) })), { disabled: !dirty }), 'discard'),
+          pathBtn('save', 'Save', 'Save\nCtrl+S', save, { disabled: !dirty, cls: 'cmd-save' }),
+        ]
+      : null,
+  ].flat().filter(Boolean);
 }
 
 export function renderHead() {
@@ -440,6 +424,9 @@ export function renderHead() {
   const cat = categoryOf(d.asset.kind);
   const dirty = isDirty();
   const kindLabel = cat ? cat.label.replace(/s$/, '') : d.asset.kind;
+  // A skill's origin actions sit by its chips: Connect to source and Move into repo beside the scope chip, Check update and Update beside the source chip.
+  const dist = d.asset.kind === 'skill' && !d.asset.remote ? distCommands(d.asset, linkBtn).filter(Boolean) : [];
+  const named = names => dist.filter(b => names.includes(b.getAttribute('aria-label')));
   return el(
     'header',
     // A flat, indeterminate line along the bottom edge while a Claude action runs in the background.
@@ -455,10 +442,12 @@ export function renderHead() {
         el('span', { className: 'dh-kind', title: `${kindLabel}\nThe kind of element this page shows.` }, icon(d.asset.kind === 'mcp' && SOURCES[d.asset.source] ? SOURCES[d.asset.source].icon : cat ? cat.icon : 'file'), el('span', {}, kindLabel)),
         el('h1', { title: labelOf(d.asset) }, el('span', { className: 'dh-name' }, labelOf(d.asset)), dirty ? el('span', { className: 'dirty', title: 'Unsaved changes' }) : null),
         sourceChip(d.asset),
-        connectionChip(d.asset)
+        named(['Connect to source', 'Move into repo']),
+        connectionChip(d.asset),
+        named(['Check update', 'Update'])
       ),
       // Line 2: the path, its folder shortening while the file name stays.
-      d.asset.file ? pathLine(d.asset.file) : null
+      el('div', { className: 'dh-pathrow' }, d.asset.file ? pathLine(d.asset.file) : null, el('div', { className: 'dh-acts' }, pathActions(d, dirty)))
     ),
     commandBar(d, dirty)
   );
@@ -529,7 +518,7 @@ export function renderDetail() {
       )
     );
   } else if (d.mode === 'mcp') {
-    body.append(renderMcp(d));
+    body.append(el('div', { className: 'dv' }, renderView(d, state.draft)));
   } else if (d.mode === 'plugin') {
     body.append(
       el(
@@ -549,55 +538,6 @@ export function renderDetail() {
   barWatch = new ResizeObserver(() => fitBar(headNode));
   barWatch.observe(page);
   return page;
-}
-
-export function renderMcp(d) {
-  const a = d.asset;
-  const repo = a.scope !== 'global' && viewOf(a.scope);
-  const info = state.mcpInfo[a.id];
-  const facts = [
-    ['Source', el('span', {}, icon(SOURCES[a.source] ? SOURCES[a.source].icon : 'server'), ' ', SOURCES[a.source] ? SOURCES[a.source].label : 'Config')],
-    pluginOf(a) ? ['Plugin', pluginOf(a)] : null,
-    ['Name in Claude', a.name],
-    a.target ? ['Address', a.target] : null,
-    a.status ? ['Status', a.status] : null,
-  ].filter(Boolean);
-  const box = el('div', { className: 'mcp' });
-  box.append(
-    el(
-      'div',
-      { className: 'switch' },
-      el('input', { type: 'checkbox', role: 'switch', id: 'mcp-enabled', checked: a.enabled !== false, onchange: () => command('toggleMcp', { id: a.id }) }),
-      el('label', { for: 'mcp-enabled' }, repo ? `Enabled in ${repo.label}` : 'Enabled in every folder'),
-      !repo && a.offIn ? el('span', { className: 'desc' }, `Off in ${a.offIn} of ${plural(a.folders, 'folder')}. Switch on to enable it everywhere.`) : null
-    ),
-    el('div', { className: 'facts' }, facts.flatMap(([k, v]) => [el('span', { className: 'key' }, k), el('span', { className: 'value' }, v)]))
-  );
-  if (a.about) box.append(el('p', { className: 'about' }, a.about));
-  if (!info) box.append(el('div', { className: 'empty flush' }, 'Asking the server for its tools...'));
-  else if (info.error && a.enabled === false) box.append(el('div', { className: 'empty flush' }, 'Switched off. Switch it on to connect, sign in or retry.'));
-  else if (info.error)
-    box.append(
-      el('div', { className: 'empty flush' }, info.error),
-      el(
-        'div',
-        { className: 'cmd-inline cmd-row' },
-        aiGroup('', info.signIn ? cmd('sign-in', 'Sign in', 'Sign in\nA Claude in a terminal runs /mcp, where the server asks you to sign in.', () => vscode.postMessage({ type: 'mcpSignIn', id: a.id })) : null),
-        cmdBox('Server', '', cmd('refresh', 'Retry', 'Retry\nAsk the server for its tools again.', () => vscode.postMessage({ type: 'mcpRetry', id: a.id })))
-      )
-    );
-  else {
-    box.append(
-      el('div', { className: 'group-label' }, `Tools (${(info.tools || []).length})`),
-      el(
-        'div',
-        { className: 'tool-list' },
-        (info.tools || []).map(t => el('div', { className: 'tool' }, el('span', { className: 'name' }, t.name)))
-      )
-    );
-  }
-  if (d.body) box.append(el('div', { className: 'group-label' }, 'Config'), el('pre', { className: 'json', tabindex: '0' }, d.body));
-  return box;
 }
 
 export const clone = d => ({ fields: d.fields.map(f => Object.assign({}, f)), body: d.body });

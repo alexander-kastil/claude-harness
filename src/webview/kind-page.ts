@@ -1,13 +1,15 @@
 // @ts-nocheck
 // Type pages: every element of one kind, with search, presets and facets.
-import { LIST_VIEWS, SOURCES, categoryOf, command, mcpFailed, tidyError, groupItems, labelOf, linkName, metaOf, pluginLabel, pluginOf, select, showMarket, showRepo, singular, skillPluginOf, sourceName, state, twinText, twinsOf, viewOf } from './core';
+import { LIST_VIEWS, SOURCES, marketClass, marketClassOf, rootSkills, app, categoryOf, command, persist, vscode, mcpFailed, tidyError, groupItems, labelOf, linkName, metaOf, pluginLabel, pluginOf, select, showMarket, showRepo, singular, skillPluginOf, sourceName, state, twinText, twinsOf, viewOf } from './core';
 import { countHead, el, highlight, icon, iconBtn, plural } from './dom';
 import { hideHover } from './hover';
 import { distButtons, distNotice, hasUpdate, isTracked, originText, originTip, sourceTone, syncText, syncTip } from './dist';
 import { huntButton } from './hunt';
 import { openSyncTools } from './sync-tools';
 import { render } from './main';
+import { tabBar } from './repo-page';
 import { assetTable, descOf, glyphOf, groupHead, pluginSwitch } from './tables';
+import { marketIcon, sourceLine, sourceTip } from './pages';
 import { fmtTokens } from './refs';
 import { byDescriptionCost, costText, costTip, descTokens, hasHeavyDescription, hasLongDescription } from './slim';
 import { askTotals, countTone, isNeverUsed, isStale, totalsKnown, usedText, usedTip } from './usage-more';
@@ -31,7 +33,6 @@ export const KIND_PRESETS = {
     ['files', 'With extra files', a => (a.files || []).length > 1],
     ['plugin', 'From plugins', a => a.source === 'plugin'],
     ['linked', 'Linked', a => !!a.link],
-    ['tracked', 'From a distributor', isTracked],
     ['update', 'Update available', hasUpdate],
     ...USED_PRESETS,
     ['longdesc', 'Long description', hasLongDescription],
@@ -56,11 +57,26 @@ export const KIND_PRESETS = {
   ],
 };
 
-export const presetsFor = kind => [
-  ...(KIND_PRESETS[kind] || []),
-  ['week', 'Changed this week', a => Date.now() - (a.mtime || 0) < 7 * 864e5],
-  ...(COPYABLE_KINDS.includes(kind) ? [['copies', 'Has copies', a => (a.copies || []).length > 0]] : []),
-];
+// The Skills page filters by source alone: the Origin tokens as chips, no presets and no facet groups.
+export const SOURCE_ONLY_KINDS = ['skill', 'agent', 'command', 'mcp', 'rule', 'plugin', 'mod'];
+// The Rules page shows no source chips at all (owner, 2026-12-01).
+export const NO_CHIP_KINDS = ['rule'];
+// Memory and Settings pages carry no "Changed this week" preset (owner, 2026-12-01).
+export const NO_WEEK_KINDS = ['memory', 'settings'];
+// The token a kind's source column shows: Origin for most, the MCP Source for servers.
+// A plugin or mod comes from a marketplace: the Marketplace column's name.
+export const sourceTokenOf = kind => (kind === 'mcp' ? a => mcpSourceCell(a) : kind === 'plugin' || kind === 'mod' ? a => marketClassOf(a.name.includes('@') ? a.name.split('@').pop() : '') || '' : originText);
+export const ORIGIN_FACET = 'origin';
+export const ORIGIN_ORDER = ['global', 'repo', 'linked', 'marketplace', 'commercial', 'plugin', 'internet', 'claude.ai'];
+
+export const presetsFor = kind =>
+  SOURCE_ONLY_KINDS.includes(kind)
+    ? []
+    : [
+        ...(KIND_PRESETS[kind] || []),
+        ...(NO_WEEK_KINDS.includes(kind) ? [] : [['week', 'Changed this week', a => Date.now() - (a.mtime || 0) < 7 * 864e5]]),
+        ...(COPYABLE_KINDS.includes(kind) ? [['copies', 'Has copies', a => (a.copies || []).length > 0]] : []),
+      ];
 
 export const pluginNameOf = a =>
   a.kind === 'mcp' ? pluginOf(a) : a.source === 'plugin' && String(a.scope).startsWith('plugin:') ? a.scope.slice('plugin:'.length).split('@')[0] : '';
@@ -69,7 +85,13 @@ export const pluginNameOf = a =>
 export const PLUGIN_SCOPE = 'plugin';
 export const scopeOf = e => (e.a.source === 'plugin' ? PLUGIN_SCOPE : e.v.id);
 
-// [key, label, glyph, values of an entry, display name of a value]
+// The Skills page lists the routers: a subskill (`<parent>-<topic>`) opens from its parent's links.
+export const kindEntries = (kind, everySkill = false) => state.views.flatMap(v => (everySkill ? x => x : rootSkills)((v.categories.find(c => c.kind === kind) || { items: [] }).items).map(a => ({ a, v })));
+
+// The text search matches the name alone.
+export const entryText = e => String(labelOf(e.a) || '').toLowerCase();
+
+// [key, label, glyph, values of an entry, display name of a value]. There is no Scope group (owner, 2026-12-01).
 export const FACET_GROUPS = [
   ['tool', 'Tool', 'tools', e => metaOf(e.a).tools || []],
   ['model', 'Model', 'chip', e => [metaOf(e.a).model].filter(Boolean)],
@@ -79,22 +101,14 @@ export const FACET_GROUPS = [
   ['plugin', 'Plugin', 'extensions', e => [pluginNameOf(e.a)].filter(Boolean)],
   ['market', 'Marketplace', 'package', e => (e.a.kind === 'plugin' && e.a.name.includes('@') ? [e.a.name.split('@').pop()] : [])],
   ['event', 'Event', 'zap', e => (e.a.kind === 'hook' ? [e.a.name.split(' · ')[0]] : [])],
-  ['scope', 'Scope', 'repo', e => [scopeOf(e)], v => (viewOf(v) ? viewOf(v).label : v === PLUGIN_SCOPE ? 'Plugins' : v)],
 ];
 
 export const groupOf = key => FACET_GROUPS.find(g => g[0] === key);
 
 export const valueName = (g, v) => (g[4] ? g[4](v) : v);
 
-export const kindEntries = kind => state.views.flatMap(v => (v.categories.find(c => c.kind === kind) || { items: [] }).items.map(a => ({ a, v })));
-
-export const entryText = e =>
-  [labelOf(e.a), e.a.description, e.a.about, e.a.target, e.a.status, e.v.label, metaOf(e.a).model, ...(metaOf(e.a).tools || []), ...(metaOf(e.a).paths || [])]
-    .filter(Boolean)
-    .join(' ')
-    .toLowerCase();
-
 export const facetTestOf = (kind, f) => {
+  if (f.kind === ORIGIN_FACET) return e => sourceTokenOf(kind)(e.a) === f.value;
   if (f.kind === 'preset') {
     const p = presetsFor(kind).find(x => x[0] === f.value);
     return e => !p || p[2](e.a);
@@ -114,7 +128,17 @@ export const filterEntries = (kind, list, q, facets) => {
   return list.filter(e => tests.every(any => any.some(t => t(e))) && (!q || entryText(e).includes(q)));
 };
 
-export const groupsIn = list => FACET_GROUPS.filter(g => (g[0] === 'scope' ? new Set(list.map(scopeOf)).size > 1 : list.some(e => g[3](e).length)));
+export const groupsIn = (list, kind) => (SOURCE_ONLY_KINDS.includes(kind) ? [] : FACET_GROUPS.filter(g => list.some(e => g[3](e).length)));
+
+// The Origin tokens present in a list, in the column's vocabulary, with how many entries carry each.
+export const originCounts = (list, kind) => {
+  const token = sourceTokenOf(kind);
+  const counts = new Map();
+  for (const e of list) counts.set(token(e.a), (counts.get(token(e.a)) || 0) + 1);
+  counts.delete('');
+  const rank = t => (ORIGIN_ORDER.includes(t) ? ORIGIN_ORDER.indexOf(t) : ORIGIN_ORDER.length);
+  return [...counts.keys()].sort((a, b) => rank(a) - rank(b) || counts.get(b) - counts.get(a) || a.localeCompare(b)).map(value => ({ kind: ORIGIN_FACET, value, label: value, n: counts.get(value) }));
+};
 
 export const facetValues = (g, pool) => {
   const counts = new Map();
@@ -133,8 +157,17 @@ export const groupQuery = (q, groups) => {
 
 export function kindSuggestions(kind, entries, q, facets) {
   const has = f => facets.some(x => x.kind === f.kind && x.value === f.value);
-  const groups = groupsIn(entries);
+  const groups = groupsIn(entries, kind);
   const pool = filterEntries(kind, entries, '', facets);
+  if (SOURCE_ONLY_KINDS.includes(kind)) {
+    const sources = NO_CHIP_KINDS.includes(kind) ? [] : originCounts(filterEntries(kind, entries, q, facets.filter(f => f.kind !== ORIGIN_FACET)), kind).filter(f => !has(f) && (!q || f.label.toLowerCase().includes(q)));
+    if (!q) return sources;
+    const found = pool
+      .filter(e => labelOf(e.a).toLowerCase().includes(q))
+      .slice(0, 5)
+      .map(e => ({ kind: 'item', e, label: labelOf(e.a) }));
+    return [...sources, ...found];
+  }
   const gq = groupQuery(q, groups);
   if (gq) return facetValues(gq.g, pool).filter(f => !has(f) && String(valueName(gq.g, f.value)).toLowerCase().includes(gq.rest));
   // Preset counts follow the text search, like the chips under the search box.
@@ -154,7 +187,7 @@ export function kindSuggestions(kind, entries, q, facets) {
 
 export const toolsText = a => (metaOf(a).tools ? plural(metaOf(a).tools.length, 'tool') : 'all tools');
 // The MCP Source cell is the same token vocabulary as every Origin; the config file or plugin is in the hover card.
-export const mcpSourceCell = a => (a.source === 'plugin' ? 'marketplace' : a.source === 'claude.ai' ? 'claude.ai' : a.source === 'project' || a.source === 'local' ? 'repo' : 'global');
+export const mcpSourceCell = a => (a.source === 'plugin' ? marketClass(a) || 'plugin' : a.source === 'claude.ai' ? 'claude.ai' : a.source === 'project' || a.source === 'local' ? 'repo' : 'global');
 export const mcpSourceTip = a => `Origin · ${mcpSourceCell(a)}\n${sourceName(a)}`;
 // One word per status; the full text from `claude mcp list` is in the cell's hover card.
 export const mcpStatusWord = a => {
@@ -205,13 +238,11 @@ export const KIND_FACTS = {
 };
 KIND_FACTS.mod = KIND_FACTS.plugin;
 
-// Opened from a repo or from Global, the page lists what lives in that scope alone; the Scope filter widens it.
+// A type page opens listing every item of its kind; its header says how many live in the scope it was opened from.
 export const showKindPage = (kind, scope) => {
-  const view = viewOf(scope);
-  const loaded = view ? [view] : [];
   state.page = 'kind';
   state.repo = undefined;
-  state.kindPage = { kind, origin: scope, query: '', facets: loaded.map(v => ({ kind: 'scope', value: v.id, label: `Scope: ${v.label}` })), open: false, active: 0, focus: true };
+  state.kindPage = { kind, origin: scope, query: '', facets: [], open: false, active: 0, focus: true };
   hideHover();
   if (state.detail) select(undefined);
   else render();
@@ -226,14 +257,19 @@ export function renderKindPage() {
   // The Used column reads the usage index when there is one; this never builds it.
   if (USED_KINDS.includes(p.kind) && !p.counting) askTotals(p.kind);
   let entries = kindEntries(p.kind);
+  // The marketplace headings show where each one lives; the list is read once, as the nav does.
+  if (state.markets === undefined) {
+    state.markets = null;
+    vscode.postMessage({ type: 'marketplaces' });
+  }
   const results = el('div', { className: 'kind-results' });
   const filters = el('div', { className: 'filter-bar' });
   const suggest = el('div', { className: 'suggest', role: 'listbox', id: 'kind-suggest', hidden: true });
-  const hintGroup = groupsIn(entries).find(g => g[0] !== 'scope');
+  const hintGroup = groupsIn(entries, p.kind)[0];
   const input = el('input', {
     type: 'search',
     id: 'kind-search',
-    placeholder: `Search ${lower} by name or description${hintGroup ? `, or type ${hintGroup[1].toLowerCase()}: to filter` : ''}`,
+    placeholder: `Search ${lower} by name${hintGroup ? `, or type ${hintGroup[1].toLowerCase()}: to filter` : ''}`,
     value: p.query,
     autocomplete: 'off',
     spellcheck: 'false',
@@ -245,7 +281,7 @@ export function renderKindPage() {
   });
   let items = [];
   const q = () => p.query.trim().toLowerCase();
-  const textQ = () => (groupQuery(q(), groupsIn(entries)) ? '' : q());
+  const textQ = () => (groupQuery(q(), groupsIn(entries, p.kind)) ? '' : q());
   const same = (a, b) => a.kind === b.kind && a.value === b.value;
   const has = f => p.facets.some(x => same(x, f));
   const toggle = f => {
@@ -260,6 +296,55 @@ export function renderKindPage() {
     input.focus();
     update();
   };
+  const isMarkets = p.kind === 'plugin';
+  const orderMarkets = groups => {
+    if (state.marketSort === 'za') groups.reverse();
+    else if (state.marketSort === 'manual') {
+      const rank = g => {
+        const i = state.marketManual.indexOf(g[0][0]);
+        return i < 0 ? Infinity : i;
+      };
+      groups.sort((x, y) => (rank(x) === rank(y) ? 0 : rank(x) - rank(y)));
+    }
+  };
+  // A heading is dragged to a new place among the others; the drop keeps the order as the manual one.
+  const dragMarket = (head, id, order) => {
+    head.draggable = true;
+    head.addEventListener('dragstart', e => {
+      p.dragging = id;
+      if (e.dataTransfer) {
+        e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.setData('text/plain', id);
+      }
+      head.classList.add('dragging');
+    });
+    head.addEventListener('dragend', () => {
+      p.dragging = undefined;
+      app.querySelectorAll('.market-heading').forEach(n => n.classList.remove('dragging', 'drop-before', 'drop-after'));
+    });
+    const after = e => {
+      const r = head.getBoundingClientRect();
+      return e.clientY > r.top + r.height / 2;
+    };
+    head.addEventListener('dragover', e => {
+      if (!p.dragging || p.dragging === id) return;
+      e.preventDefault();
+      head.classList.toggle('drop-after', after(e));
+      head.classList.toggle('drop-before', !after(e));
+    });
+    head.addEventListener('dragleave', () => head.classList.remove('drop-before', 'drop-after'));
+    head.addEventListener('drop', e => {
+      if (!p.dragging || p.dragging === id) return;
+      e.preventDefault();
+      const rest = order.filter(x => x !== p.dragging);
+      rest.splice(rest.indexOf(id) + (after(e) ? 1 : 0), 0, p.dragging);
+      p.dragging = undefined;
+      state.marketSort = 'manual';
+      state.marketManual = rest;
+      persist();
+      update();
+    });
+  };
   const drawResults = () => {
     const hits = filterEntries(p.kind, entries, textQ(), p.facets);
     // A column that is blank in every row of this list is left out.
@@ -271,18 +356,33 @@ export function renderKindPage() {
     if (ranked) hits.sort((x, y) => byDescriptionCost(x.a, y.a));
     // Grouped lists get one table per group, in the sidebar's order: by default where each item lives.
     const groups = LIST_VIEWS[p.kind] && !ranked ? groupItems(p.kind, hits, e => e.a) : [];
+    // The marketplace sections are A to Z, Z to A, or in the order the owner dragged them to.
+    if (isMarkets) orderMarkets(groups);
+    const marketOfId = id => (state.markets || []).find(m => m.name === id);
     const scoped = new Set(hits.map(scopeOf)).size > 1;
     // On the Plugins and Mods pages a heading is a marketplace: its name opens the marketplace's page, whose Back returns here.
     const toMarket = id =>
       p.kind === 'plugin' || p.kind === 'mod'
         ? { title: `Open ${id}\nThe marketplace's page: its plugins and the drawing of what it offers.`, go: () => showMarket(id, { label: `Back to ${cat.label}`, go: () => ((state.page = 'kind'), (state.kindPage = p), hideHover(), render()) }) }
         : undefined;
+    let seenRepo = false;
+    let seenOther = false;
     const body =
       groups.length > 1
         ? groups.map(([[id, label, glyph], list]) => {
             const foldKey = `page|${p.kind}|${id}`;
             const folded = state.foldedGroups.has(foldKey);
-            return el('div', { className: 'origin-section' }, groupHead('origin-label', foldKey, folded, glyph, label, list.length, drawResults, toMarket(id)), folded ? null : assetTable(list, cols, textQ(), label, scoped, withDesc));
+            // Where the marketplace lives, as on Marketplace health: the kind of source and its name, the full source in the hover card.
+            const m = isMarkets ? marketOfId(id) : undefined;
+            const source = m ? el('span', { className: 'market-source', title: sourceTip(m) }, icon(marketIcon(m)), sourceLine(m)) : null;
+            const head = groupHead(isMarkets ? 'origin-label market-heading' : 'origin-label', foldKey, folded, glyph, label, list.length, drawResults, toMarket(id), source);
+            if (isMarkets) dragMarket(head, id, groups.map(g => g[0][0]));
+            // A repo group is a scope of its own: the first one after a group that is not a repo starts below a rule.
+            const isRepo = !!viewOf(id) && id !== 'global' && id !== 'cowork';
+            const startsRepos = isRepo && !seenRepo && seenOther;
+            if (isRepo) seenRepo = true;
+            else seenOther = true;
+            return el('div', { className: `origin-section${startsRepos ? ' repo-start' : ''}` }, head, folded ? null : assetTable(list, cols, textQ(), label, scoped, withDesc));
           })
         : [assetTable(hits, cols, textQ(), cat.label, scoped, withDesc)];
     results.replaceChildren(
@@ -293,8 +393,19 @@ export function renderKindPage() {
     );
   };
   const drawFilters = () => {
+    const sourceOnly = SOURCE_ONLY_KINDS.includes(p.kind);
+    // The Skills page: one chip per Origin token, several selected widen the list. The Rules page has none.
+    const sources =
+      sourceOnly && !NO_CHIP_KINDS.includes(p.kind)
+        ? originCounts(entries, p.kind).map(({ value }) => {
+            const f = { kind: ORIGIN_FACET, value, label: value };
+            const on = has(f);
+            const n = filterEntries(p.kind, entries, textQ(), p.facets.filter(x => x.kind !== ORIGIN_FACET)).filter(e => sourceTokenOf(p.kind)(e.a) === value).length;
+            return el('button', { className: `preset source-chip${on ? ' on' : ''}`, 'aria-pressed': on ? 'true' : 'false', 'data-origin': value, onclick: () => toggle(f) }, el('span', {}, value), el('span', { className: 'preset-n' }, n));
+          })
+        : [];
     const chips = p.facets
-      .filter(f => f.kind !== 'preset')
+      .filter(f => f.kind !== 'preset' && !(sourceOnly && f.kind === ORIGIN_FACET))
       .map(f =>
         el(
           'button',
@@ -319,10 +430,32 @@ export function renderKindPage() {
         ? el('button', { className: `preset${on ? ' on' : ''}`, 'aria-pressed': on ? 'true' : 'false', onclick: () => toggle(f) }, el('span', {}, label), el('span', { className: 'preset-n' }, n))
         : null;
     });
-    const openers = groupsIn(entries).map(g => el('button', { className: 'filter-add', 'aria-label': `Filter by ${g[1].toLowerCase()}`, onclick: () => openGroup(g) }, icon('add'), g[1]));
-    // Two or more filters on at once (a preset beside the Scope chip) say so, so a short list is not a surprise.
+    const openers = groupsIn(entries, p.kind).map(g => el('button', { className: 'filter-add', 'aria-label': `Filter by ${g[1].toLowerCase()}`, onclick: () => openGroup(g) }, icon('add'), g[1]));
+    // Two or more filters on at once (a preset beside another filter) say so, so a short list is not a surprise.
     const on = el('span', { className: 'filter-on', title: `${p.facets.length} filters apply together: ${p.facets.map(f => f.label).join(', ')}` }, `${p.facets.length} filters on`);
-    filters.replaceChildren(...[p.facets.length > 1 ? on : null, chips, presets, openers.length ? el('span', { className: 'filter-sep', 'aria-hidden': 'true' }) : null, openers].flat().filter(Boolean));
+    // The order of the marketplace sections: three chips of one choice, at the end of the filter bar.
+    const sorts = isMarkets
+      ? [
+          el('span', { className: 'filter-sep', 'aria-hidden': 'true' }),
+          tabBar(
+            [
+              ['az', 'A to Z', 'arrow-down', 'The marketplaces in alphabetical order.', undefined, 'Sort A to Z'],
+              ['za', 'Z to A', 'arrow-up', 'The marketplaces in reverse alphabetical order.', undefined, 'Sort Z to A'],
+              ['manual', 'Manual', 'grabber', 'Drag a marketplace heading to a new place; the order is kept.', undefined, 'Sort manually'],
+            ],
+            state.marketSort,
+            value => {
+              // Manual starts from the order on screen.
+              if (value === 'manual' && !state.marketManual.length) state.marketManual = [...app.querySelectorAll('.market-heading .group-open')].map(b => b.textContent);
+              state.marketSort = value;
+              update();
+            },
+            'Marketplace order',
+            { host: app }
+          ),
+        ]
+      : [];
+    filters.replaceChildren(...[p.facets.length > 1 && !sourceOnly ? on : null, chips, sources, presets, openers.length ? el('span', { className: 'filter-sep', 'aria-hidden': 'true' }) : null, openers, sorts].flat().filter(Boolean));
   };
   const drawSuggest = () => {
     items = kindSuggestions(p.kind, entries, q(), p.facets);

@@ -102,7 +102,7 @@ import { UsageIndex } from './usage';
 import type { Progress } from './usage';
 import { hookRows, hookTarget } from './usage-hooks';
 import { registerQuota } from './quota';
-import { analyzeSkill, resolvePrompt, slimPrompt } from './slim';
+import { analyzeSkill, repairPrompt, repairQuestions, resolvePrompt, slimPrompt } from './slim';
 import { DRAW_SYSTEM, MARKET_PREFIX, PROCESS_SUFFIX, PROCESS_SYSTEM, contentHash, drawPrompt, drawSource, drawable, extractSvg, marketProcessPrompt, marketProcessText, marketText, processPrompt, processSource, readDrawing, writeDrawing } from './drawing';
 import type { SlimReport } from './shared/slim';
 // teams
@@ -959,6 +959,29 @@ export function activate(context: vscode.ExtensionContext): void {
       if (!answer.confirmed && !context.globalState.get<boolean>('slimRemembered')) return ask({ kind: 'slim', id, name: asset.name, file: asset.file, cwd, files: files.length, findings: report.findings });
       if (answer.remember) await context.globalState.update('slimRemembered', true);
       terminal(`Slim: ${asset.name}`, cwd, claudeCommand(`"${promptText(slimPrompt(report, asset.file, files, !!provider))}"`));
+    },
+    repairReferences: async id => {
+      const asset = find(id);
+      if (!asset || asset.kind !== 'skill' || !asset.dir) return;
+      const report = skillReport(asset);
+      const files = asset.files ?? [];
+      const cwd = cwdOf(scopeOf(asset));
+      if (!repairPrompt(report, asset.file, files, {})) return;
+      // The questions are cards in the panel, one after the other; Esc or Cancel on any of them stops the repair.
+      const questions = repairQuestions(report);
+      const answers: Record<string, string> = {};
+      const tail = [`A terminal opens in ${cwd}.`, 'One Claude fixes every flag on the reference files and says what moved where.', 'The run counts against your plan.'];
+      for (const [i, q] of questions.entries()) {
+        const last = i === questions.length - 1;
+        const a = await HarnessPanel.askFull({ key: 'click', title: q.title, sub: q.sub, glyph: 'wrench', facts: last ? [...q.facts, ...tail] : q.facts, action: last ? 'Open in terminal' : 'Next', choices: q.choices.map(c => ({ id: c.id, label: c.label, note: c.note })) });
+        if (!a || a.choice !== 'ok' || !a.picked?.[0]) return;
+        answers[q.id] = a.picked[0];
+      }
+      if (!questions.length) {
+        const a = await HarnessPanel.askFull({ key: 'click', title: `Repair the references of ${asset.name}`, sub: 'with Claude, in a terminal', glyph: 'wrench', facts: tail, action: 'Open in terminal' });
+        if (!a || a.choice !== 'ok') return;
+      }
+      terminal(`Repair: ${asset.name}`, cwd, claudeCommand(`"${promptText(repairPrompt(skillReport(asset), asset.file, files, answers))}"`));
     },
     resolveFinding: async (id, finding, answer, ask) => {
       const asset = find(id);

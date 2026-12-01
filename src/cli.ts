@@ -68,8 +68,8 @@ Usage: node cli.js <command> [options]
   delegation --session latest|previous|<id> [--repo <dir>]
                                       The agents a session launched, with their decisions, slips and findings.
   media doctor <dir>                  Checks a film or an images folder under assets/films or assets/images.
-  skills move --leaf <skill>/<path> --to <skill>[/<path>] [--market <dir>] [--dry-run]
-                                      Move a leaf (file or folder) to another skill, or drop it when the target holds the same file; repoints references, backed up first. With --market either skill may be a plugin's; <plugin>:<skill> picks one when the name is in two places.
+  skills move --leaf <skill>/<path>[,<skill>/<path>...] --to <skill>[/<path>] [--market <dir>] [--dry-run]
+                                      Move a leaf (file or folder) to another skill, or drop it when the target holds the same file; repoints references, backed up first. With --market either skill may be a plugin's; <plugin>:<skill> picks one when the name is in two places. When --to is <plugin>:<skill> and that plugin of --market has no such skill, the skill folder and its references/ are created and the leaves move into it (several leaves need --to without a path); SKILL.md is not written, the output says it is missing.
   skills split --from <skill> --name <new> --leaves a,b [--description <t>] [--market <dir>] [--dry-run]
                                       Make a new skill from leaves of one skill and repoint the references.
   skills put --file <file> --to <skill>/<path>|agents/<name>.md [--market <dir>] [--dry-run]

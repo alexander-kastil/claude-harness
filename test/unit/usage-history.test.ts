@@ -71,6 +71,7 @@ test('advise: API billing under the Pro price, the cheapest covering plan above 
 });
 
 test('accountHistory counts a message id once across files and prices it', async () => {
+  fs.mkdirSync('D:/claude-scratch/usage-history', { recursive: true });
   const root = path.join(fs.mkdtempSync(path.join('D:/claude-scratch/usage-history', 'hist-')), '.claude');
   const usage = { input_tokens: 1_000_000 };
   const rec = (id: string, at: number) => JSON.stringify({ type: 'assistant', uuid: id, timestamp: new Date(at).toISOString(), message: { id, model: 'claude-opus-5-5', usage } });

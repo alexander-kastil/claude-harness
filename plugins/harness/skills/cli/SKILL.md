@@ -43,7 +43,7 @@ first: it prints each action as `[dry-run] ...` and writes nothing.
 | --- | --- |
 | A question about the harness, its copies, agents, cost, delegation, a film or images folder, the repo checks, the repos, sessions, mods, time, lessons or skill sources; shell completion | [references/read-views.md](references/read-views.md) |
 | A plugin to build from skills and agents, a marketplace to check or rename, an installed plugin to update | [references/plugins-and-marketplaces.md](references/plugins-and-marketplaces.md) |
-| A copy to retire, a skill or leaf to move, split, put, remove or repoint, copies to sync from Global, a sourced skill to update, settings and hooks to fix, a session to rename | [references/skills-and-copies.md](references/skills-and-copies.md) |
+| A copy to retire, a skill or leaf to move, split, put, remove or repoint, peer skills to fold into one router skill, copies to sync from Global, a sourced skill to update, settings and hooks to fix, a session to rename | [references/skills-and-copies.md](references/skills-and-copies.md) |
 | An agent, rule, skill, slash command, hook or MCP server to make sure of, a plugin to add, a new repo's harness, plugins and copies to update, a `.harness` script to validate or run, a repo's harness to validate | [references/build-the-harness.md](references/build-the-harness.md) |
 
 ## Options and exit codes

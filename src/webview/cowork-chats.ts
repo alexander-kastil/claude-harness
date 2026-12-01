@@ -4,11 +4,11 @@
 // Claude desktop app keeps on this PC and the Cowork sessions claude.ai lists; claude.ai chats themselves are not readable.
 import { COWORK_NODES } from './cowork';
 import { openAt, showPage, state, vscode } from './core';
-import { cmd, cmdBox, drawButton } from './detail';
+import { drawButton } from './detail';
 import { card } from './detail-view';
 import { askDrawing, drawState, drawingFigure } from './drawing';
 import { showHandover } from './handover';
-import { aiGroup, countHead, coworkIcon, el, fmtAgo, icon, iconBtn, plural, stateTag } from './dom';
+import { aiGroup, cmd, cmdBar, cmdBox, countHead, coworkIcon, el, fmtAgo, icon, iconBtn, plural, stateTag } from './dom';
 import { gridTable } from './tables';
 
 export const CHAT_PAGE = 'cowork-chat';
@@ -210,7 +210,7 @@ export function renderCoworkChat() {
         el('span', { className: 'dh-source', title: 'Cowork\nRead-only: the chat lives in the Claude desktop app; this page shows what it keeps on this PC.' }, coworkIcon(),el('span', {}, 'Cowork'))
       )
     ),
-    el('div', { className: 'cmd-bar' }, cmdBox('Page', '', back), cmdBox('Handover', '', go), drawn ? aiGroup('', drawButton(drawn)) : null)
+    cmdBar(cmdBox('Page', '', back), cmdBox('Handover', '', go), drawn ? aiGroup('', drawButton(drawn)) : null)
   );
   const body = el('div', { className: 'main-body' });
   if (!c) {

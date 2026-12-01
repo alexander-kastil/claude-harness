@@ -78,10 +78,7 @@ test('a global skill in .claude and .agents shows once with its source, who load
   await open('.main .at-name', 'loop-me');
   const text = await main();
   assert.match(text, /owner\/skills/);
-  assert.match(text, /Loaded by\s*\n?5/);
-  assert.match(text, /GitHub Copilot, Codex, Cursor, Gemini CLI, OpenCode/);
-  assert.match(text, /Explicit only/);
-  assert.match(text, /Spec\s*\n?Valid/);
+  assert.doesNotMatch(text, /Loaded by|Agent Skills spec/, 'the Agents section is gone from a skill page');
   await s.click('.main [role=tab]', 'Codex');
   assert.match(await main(), /allow_implicit_invocation: false/);
 });
@@ -94,7 +91,7 @@ test('a skill only in .agents/skills shows once, from its lock, as not loaded by
   await open('.main .at-name', 'find-skills');
   const text = await main();
   assert.match(text, /owner\/skills/);
-  assert.match(text, /Not loaded\s*\n?only in \.agents\/skills/);
+  assert.doesNotMatch(text, /only in \.agents\/skills/);
 });
 
 test('global AGENTS.md files other agents read are listed as not read by Claude Code', T, async () => {
@@ -119,7 +116,7 @@ test('a repo shows its lock source, the AGENTS.override.md as not read, a spec p
   await sleep(1500);
   await s.mouse('.main [role=row]', 'Bad_Skill');
   await sleep(1800);
-  assert.match(await main(), /Spec\s*\n?1\s*\n?1 problem/);
+  assert.doesNotMatch(await main(), /1 problem/);
   await s.mouse('.sidebar .repo-head', 'agents-repo');
   await sleep(1500);
   await s.mouse('.main [role=row]', 'AGENTS.override.md');

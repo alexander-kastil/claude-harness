@@ -433,7 +433,9 @@ const CARDS = {
     const picked = new Set();
     let field;
     const typed = () => (field ? field.value.trim() : '');
-    const ready = () => (!ask.input || !!typed()) && (!ask.choices || picked.size > 0);
+    // Named inputs (a key is masked): the primary button waits until each holds something.
+    const inputs = new Map();
+    const ready = () => (!ask.input || !!typed()) && (!ask.choices || picked.size > 0) && [...inputs.values()].every(i => !!i.value);
     return {
       mark: icon(ask.glyph || 'question'),
       title: ask.title,
@@ -445,9 +447,22 @@ const CARDS = {
       plain: true,
       mount: ({ card, go, relayout }) => {
         if (ask.scroll) card.querySelector('.cf-facts').classList.add('cf-scroll');
-        if (!ask.input && !ask.choices) return relayout();
+        if (!ask.input && !ask.choices && !ask.fields) return relayout();
         const sync = () => (go.disabled = !ready());
         const wrap = el('div', { className: 'cf-field' });
+        for (const f of ask.fields || []) {
+          const input = el('input', { type: f.secret ? 'password' : 'text', className: 'cf-input', 'aria-label': f.label, autocomplete: 'off', spellcheck: false });
+          input.addEventListener('input', sync);
+          input.addEventListener('keydown', e => {
+            if (e.key === 'Enter' && ready()) {
+              e.preventDefault();
+              go.click();
+            }
+          });
+          inputs.set(f.name, input);
+          wrap.append(el('label', { className: 'cf-label' }, f.label), input);
+        }
+        if (ask.fieldsError) wrap.append(el('div', { className: 'cf-error', role: 'alert' }, icon('error'), el('span', {}, ask.fieldsError)));
         if (ask.input) {
           field = el('input', { type: 'text', className: 'cf-input', placeholder: ask.input.placeholder || '', value: ask.input.value || '', 'aria-label': ask.input.label, spellcheck: false });
           field.addEventListener('input', sync);
@@ -485,8 +500,9 @@ const CARDS = {
         sync();
         relayout();
         if (field) field.focus();
+        else if (inputs.size) [...inputs.values()][0].focus();
       },
-      send: () => vscode.postMessage({ type: 'answer', token: ask.token, choice: 'ok', text: typed() || undefined, picked: ask.choices ? [...picked] : undefined }),
+      send: () => vscode.postMessage({ type: 'answer', token: ask.token, choice: 'ok', text: typed() || undefined, picked: ask.choices ? [...picked] : undefined, values: inputs.size ? Object.fromEntries([...inputs].map(([k, i]) => [k, i.value])) : undefined }),
       sendAlt: () => vscode.postMessage({ type: 'answer', token: ask.token, choice: 'alt' }),
     };
   },

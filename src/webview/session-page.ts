@@ -4,13 +4,15 @@ import { drawConcurrency, drawFlow, drawScatter } from './charts';
 import { app, openAt, persist, showRepo, state, total, viewOf, vscode } from './core';
 import { drawDecisions } from './decisions';
 import { renderFindings } from './findings';
-import { aiGroup, clip, countHead, el, fmtDate, fmtDur, fmtTime, icon, iconBtn, plural, shortModel, shortType } from './dom';
+import { aiGroup, clip, cmd, cmdBar, cmdBox, countHead, el, fmtDate, fmtDur, fmtTime, icon, iconBtn, plural, shortModel, shortType } from './dom';
 import { hideHover, placeCard, tabTip } from './hover';
 import { renderMain } from './main';
 import { drawMap } from './map';
 import { renderMarkdown } from './markdown';
-import { colorsOf, modeSwitch, peakParallel } from './session-common';
+import { colorsOf, peakParallel } from './session-common';
+import { tabBar } from './repo-page';
 import { sessionTable } from './sessions';
+import { gridTable } from './tables';
 import { drawTeams, hasTeam } from './teams';
 import { drawTimeline, renderAgent, renderCheckpoint } from './timeline';
 
@@ -221,16 +223,16 @@ export function renderCost(d, colors) {
   const [, , , fixed] = BILLING.find(b => b[0] === billingId) || BILLING[BILLING.length - 1];
   const grant = own ? own.usd : fixed;
   const fmt = grant ? v => fmtShare(v, grant) : fmtUsd;
-  const plans = modeSwitch(
-    app,
-    BILLING.map(([id, label, glyph, g, short]) => [id, short || label, glyph, id === d.plan && own ? billingAbout(label, own.usd, own.source) : billingAbout(label, g, 'estimate'), label]),
+  const plans = tabBar(
+    BILLING.map(([id, label, glyph, g, short]) => [id, short || label, glyph, id === d.plan && own ? billingAbout(label, own.usd, own.source) : billingAbout(label, g, 'estimate'), undefined, label]),
     billingId,
-    'Billing',
     id => {
       state.billing = id;
       state.billingPick = id;
       card.replaceWith(renderCost(d, colors));
-    }
+    },
+    'Billing',
+    { host: app }
   );
   const card = el(
     'div',
@@ -284,7 +286,7 @@ export function renderStyle(d) {
     { className: 'style-body' },
     el('div', { className: 'dv-chips' }, facts.map(([k, v]) => el('span', { className: 'dv-chip' }, el('span', { className: 'k' }, k), String(v)))),
     scan.corrections.length
-      ? scan.corrections.map(c => el('div', { className: 'row style-row' }, el('span', { className: 'style-kind' }, STYLE_KINDS[c.kind] || c.kind), el('span', { className: 'name wrap' }, c.text)))
+      ? gridTable([{ head: 'Kind', track: '140px', muted: true, cell: c => STYLE_KINDS[c.kind] || c.kind }, { head: 'Correction', track: 'minmax(160px, 1fr)', cell: c => c.text, title: c => c.text }], scan.corrections, 'Corrections')
       : el('div', { className: 'empty flush' }, 'No corrections to length, format, language or repetition.'),
     el(
       'div',
@@ -440,16 +442,23 @@ export function renderSession() {
   const s = state.session;
   const d = s.data;
   const view = viewOf(s.scope);
-  const back = iconBtn('arrow-left', `Back to ${view ? view.label : 'the repo'}`, () => showRepo(s.scope));
-  const reload = iconBtn('refresh', 'Read the transcript again', () => {
+  const back = cmd('arrow-left', 'Back', `Back to ${view ? view.label : 'the repo'}`, () => showRepo(s.scope));
+  const reload = cmd('refresh', 'Reload', 'Reload\nReads the transcript again.', () => {
     s.data = undefined;
     vscode.postMessage({ type: 'session', scope: s.scope, id: s.id });
     renderMain();
   });
+  // The page's header: the title line, then the same command bar as every other page.
+  const headOf = (title, sub, ...commands) => {
+    const head = countHead('type-hierarchy-sub', title, sub);
+    head.classList.add('session-head');
+    head.append(cmdBar(cmdBox('Page', '', back, ...commands, reload)));
+    return head;
+  };
   if (state.timelineObserver) state.timelineObserver.disconnect();
   hideHover();
   if (!d || d.error)
-    return el('section', { className: 'main' }, countHead('type-hierarchy-sub', 'Session', view ? view.label : '', back, reload), el('div', { className: 'main-body' }, el('div', { className: 'empty flush' }, d ? d.error : 'Reading the transcript...')));
+    return el('section', { className: 'main' }, headOf('Session', view ? view.label : ''), el('div', { className: 'main-body' }, el('div', { className: 'empty flush' }, d ? d.error : 'Reading the transcript...')));
   const sub = [d.repo, d.account, d.start ? `${fmtDate(d.start)} to ${fmtTime(d.end)}` : '', d.start ? fmtDur(d.end - d.start) : '', d.branch, shortModel(d.model), d.live].filter(Boolean).join(' · ');
   const colors = colorsOf(d);
   const usages = [d.usage, ...d.agents.map(a => a.usage)];
@@ -478,9 +487,8 @@ export function renderSession() {
   });
   observer.observe(timeline);
   state.timelineObserver = observer;
-  const exportBtn = iconBtn('export', 'Export the transcript as JSONL', () => vscode.postMessage({ type: 'exportSession', scope: s.scope, id: s.id }));
-  const head = countHead('type-hierarchy-sub', clip(d.title, 140), sub, back, exportBtn, reload);
-  head.classList.add('session-head');
+  const exportBtn = cmd('export', 'Export', 'Export\nThe transcript as a JSONL file.', () => vscode.postMessage({ type: 'exportSession', scope: s.scope, id: s.id }));
+  const head = headOf(clip(d.title, 140), sub, exportBtn);
   head.querySelector('h1').setAttribute('title', d.title);
   return el(
     'section',

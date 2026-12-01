@@ -8,6 +8,7 @@ import { SCRIPT_NAME, buildScript, fieldsOfScript, readStatusline, removeStatusl
 import { statuslineText } from '../../src/shared/statusline-fields';
 
 // Scratch lives on the code drive, never under the C: temp folder.
+fs.mkdirSync('D:/claude-scratch/statusline', { recursive: true });
 const scratch = fs.mkdtempSync('D:/claude-scratch/statusline/unit-');
 after(() => fs.rmSync(scratch, { recursive: true, force: true }));
 

@@ -31,6 +31,9 @@ export interface State {
   listViews: Record<string, string | undefined>;
   foldedGroups: Set<string>;
   repoSort: string;
+  /** How the marketplace sections of the Plugins and Mods pages are ordered, and the order a drag left. */
+  marketSort: 'az' | 'za' | 'manual';
+  marketManual: string[];
   /** The left nav is collapsed to the 48px rail. */
   navRail: boolean;
   mcpInfo: Record<string, McpInfo | undefined>;

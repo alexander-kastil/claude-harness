@@ -111,6 +111,13 @@ export function findingLines(r: SlimReport): string[] {
   if (d.level) out.push(descriptionLine(r));
   if (d.house?.length) out.push(houseLine(r));
   if (r.body.long) out.push(...bodyFindingLines(r));
+  out.push(...spreadLines(r));
+  return out;
+}
+
+/** The flags on the reference files, one line each: giant, many tiny, orphan, nested. */
+export function spreadLines(r: SlimReport): string[] {
+  const out: string[] = [];
   if (r.spread.giant.length) out.push(`Giant reference files, split them by topic: ${r.spread.giant.map(g => `${g} (${r.refs.find(x => x.rel === g)?.tokens} tokens)`).join(', ')}.`);
   if (r.spread.manyTiny) out.push(`Many tiny reference files, merge those that belong together: ${r.spread.tiny.join(', ')}.`);
   if (r.spread.orphan.length) out.push(`SKILL.md does not point to ${r.spread.orphan.join(', ')}, so Claude never reads it: link it from SKILL.md, or remove it.`);
@@ -129,6 +136,61 @@ export function resolvePrompt(r: SlimReport, finding: SizeFinding, file: string,
     `Follow Anthropic's guidance: the description says what the skill does and when to use it, SKILL.md stays under ${SLIM.bodyLines} lines, and detail lives in reference files that SKILL.md links to directly, one level deep.`,
     house ? 'A description is an index entry: routing plus trigger phrases, with the detail in a file under references/.' : '',
     'Fix this one finding and nothing else. Keep the meaning, and tell me what moved where.',
+  ]
+    .filter(Boolean)
+    .join(' ');
+}
+
+/** What Repair needs the owner to decide before the run: a question per flag that has more than one sensible fix. */
+export interface RepairQuestion {
+  id: 'split' | 'orphan';
+  title: string;
+  sub: string;
+  facts: string[];
+  choices: { id: string; label: string; note?: string; order: string }[];
+}
+
+export function repairQuestions(r: SlimReport): RepairQuestion[] {
+  const out: RepairQuestion[] = [];
+  if (r.spread.giant.length)
+    out.push({
+      id: 'split',
+      title: 'How to split the long references',
+      sub: 'Repair of the references',
+      facts: r.spread.giant.map(g => `${g}, ${r.refs.find(x => x.rel === g)?.tokens ?? 0} tokens`),
+      choices: [
+        { id: 'topic', label: 'By topic', note: 'One file per subject, named for it', order: 'Split each long reference by topic into smaller files named for their subject, and update every link.' },
+        { id: 'heading', label: 'By heading', note: 'One file per top-level section', order: 'Split each long reference at its top-level headings into one file per section, and update every link.' },
+      ],
+    });
+  if (r.spread.orphan.length)
+    out.push({
+      id: 'orphan',
+      title: 'What to do with the files SKILL.md does not link',
+      sub: 'Repair of the references',
+      facts: r.spread.orphan,
+      choices: [
+        { id: 'link', label: 'Link them from SKILL.md', note: 'Claude reads them when the instructions send it there', order: 'Link each unlinked reference file from SKILL.md, in the place where its subject comes up.' },
+        { id: 'remove', label: 'Remove them', note: 'They are never read today', order: 'Remove each reference file that SKILL.md does not link, after telling me what it held.' },
+      ],
+    });
+  return out;
+}
+
+/** The prompt of Repair: every flag on the skill's reference files, with the owner's answers to the questions it asked. */
+export function repairPrompt(r: SlimReport, file: string, files: string[], answers: Partial<Record<RepairQuestion['id'], string>>): string {
+  const lines = spreadLines(r);
+  if (!lines.length) return '';
+  const list = files.slice(0, 40).join(', ') + (files.length > 40 ? `, and ${files.length - 40} more` : '');
+  const orders = repairQuestions(r).map(q => q.choices.find(c => c.id === answers[q.id])?.order).filter(Boolean);
+  return [
+    `Repair the reference files of the skill ${r.name} at ${file}. Its files: ${list}.`,
+    `Measuring found: ${lines.map((l, i) => `${i + 1}. ${l}`).join(' ')}`,
+    `Follow Anthropic's guidance: detail lives in reference files that SKILL.md links to directly, one level deep.`,
+    ...orders,
+    r.spread.nested.length ? 'Flatten the nesting so SKILL.md links each nested reference directly.' : '',
+    r.spread.manyTiny ? 'Merge the tiny reference files that belong together, and update every link.' : '',
+    'Fix these flags on the reference files and nothing else. Keep the meaning, and tell me what moved where.',
   ]
     .filter(Boolean)
     .join(' ');

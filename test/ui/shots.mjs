@@ -191,7 +191,7 @@ async function editorShot() {
   await s.waitFor(D => D.querySelector('.main-head h1')?.textContent.trim() === 'Agents');
   await s.mouse('.main [role=row]', name);
   await s.waitFor((D, n) => D.querySelector('.detail-head .dh-name')?.textContent.startsWith(n), name);
-  await s.mouse('.detail-head button', 'Edit');
+  await s.mouse('.main .dv-doc .dv-card-head button.link', 'Edit');
   await sleep(600);
   await shoot('feature-editor', ['.main'], { width: 1280, maxHeight: 812 });
 }

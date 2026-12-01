@@ -22,7 +22,7 @@ const FILTERS = [
 export const installsText = n => (n >= 1e6 ? `${(n / 1e6).toFixed(1).replace(/\.0$/, '')}M` : n >= 1e4 ? `${Math.round(n / 1e3)}K` : n >= 1e3 ? `${(n / 1e3).toFixed(1).replace(/\.0$/, '')}K` : String(n));
 
 /** The installed skills of this name, in any scope. */
-const installedOf = s => kindEntries('skill').filter(e => e.a.name.toLowerCase() === s.skill.toLowerCase());
+const installedOf = s => kindEntries('skill', true).filter(e => e.a.name.toLowerCase() === s.skill.toLowerCase());
 
 const search = () => {
   const q = (state.skillsCatalogQuery || '').trim();

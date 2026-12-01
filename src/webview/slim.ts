@@ -9,6 +9,7 @@ import { card } from './detail-view';
 import { confirmAt } from './confirm';
 import { aiGroup, el, fmtNum, icon, iconBtn, pressable, plural } from './dom';
 import { hideHover } from './hover';
+import { barTable } from './tables';
 import { fmtTokens } from './refs';
 import { NOT_COUNTED, NOT_COUNTED_TIP, askTotals, totalOf, totalsKnown } from './usage-more';
 
@@ -88,21 +89,9 @@ export function pathText(rel: string): HTMLElement {
   return el('span', { className: 'path-text' }, cut >= 0 ? el('span', { className: 'path-dir' }, rel.slice(0, cut + 1)) : null, el('span', { className: 'path-name' }, rel.slice(cut + 1)));
 }
 
-type BarRow = { path?: boolean; glyph: string; label: string; tokens: number; max: number; tone: Tone; flags?: [string, string, Tone][]; title: string; open: () => void; sub?: string };
+export type BarRow = { path?: boolean; glyph: string; label: string; tokens?: number; max?: number; tone: Tone; flags?: [string, string, Tone][]; title: string; open: () => void; sub?: string };
 
-// One row per item in fixed columns: name, a bar whose length is its tokens, the tokens, the flags.
-function barRow(r: BarRow): HTMLElement {
-  const fill = el('span', { className: 'sl-fill' });
-  fill.style.width = `${Math.max(2, Math.round((r.tokens / r.max) * 100))}%`;
-  return el(
-    'div',
-    Object.assign({ className: `sl-bar-row${r.tone ? ` ${r.tone}` : ''}`, title: r.title }, pressable(r.open)),
-    el('span', { className: 'sl-name' }, icon(r.glyph), r.path ? pathText(r.label) : el('span', {}, r.label)),
-    el('span', { className: 'sl-track' }, fill),
-    el('span', { className: 'sl-n' }, fmtTokens(r.tokens)),
-    el('span', { className: 'sl-flags' }, (r.flags || []).map(([text, tip, tone]) => el('span', { className: `dv-chip sl-flag${tone ? ` ${tone}` : ''}`, title: tip }, text)))
-  );
-}
+// The list of references, files and sections is `barTable` in tables.ts: the grid table every other list uses.
 
 // A flag of the Size card; with `resolve`, Resolve with Claude sits at the row's end: a terminal Claude asked to fix this one finding.
 const flagRow = (glyph: string, tone: Tone, head: string, text: string, tip?: string, resolve?: { id: string; finding: 'description' | 'house' | 'body' }) =>
@@ -123,6 +112,13 @@ const flagRow = (glyph: string, tone: Tone, head: string, text: string, tip?: st
       : null
   );
 
+/** How many issues the Size card lists: the description, what it carries beyond an index entry, and a long SKILL.md. */
+export function issueCount(r: SlimReport | undefined): number {
+  if (!r) return 0;
+  const house = std(undefined) && r.description.house?.length ? 1 : 0;
+  return (r.description.level ? 1 : 0) + house + (r.body.long ? 1 : 0);
+}
+
 /** The flags on the description and SKILL.md, with the sections to move into reference files. Null when neither is flagged. */
 export function slimCard(a: Asset, r: SlimReport | undefined): HTMLElement | null {
   if (!r) return null;
@@ -131,28 +127,26 @@ export function slimCard(a: Asset, r: SlimReport | undefined): HTMLElement | nul
   const w = weightOf(a);
   const sections = r.body.sections;
   const max = Math.max(1, ...sections.map(s => s.tokens));
-  const count = (r.description.level ? 1 : 0) + (house.length ? 1 : 0) + (r.body.long ? 1 : 0);
   return card(
     'Size',
-    count,
+    null,
     r.description.level
-      ? flagRow('layers', 'warn', r.description.level === 'over' ? 'Description past the limit' : 'Long description', descLine(a, r), `A description is paid in every session\nAnthropic's guidance: at most ${SLIM.descChars} characters, what the skill does and when to use it.`, { id: a.id, finding: 'description' })
+      ? flagRow('layers', 'warn', r.description.level === 'over' ? 'Description past the limit' : 'Long description', descLine(a, r), `A description is paid in every session\nAnthropic's guidance: at most ${SLIM.descChars} characters, what the skill does and when to use it.`, a.remote ? undefined : { id: a.id, finding: 'description' })
       : null,
     house.length
-      ? flagRow('list-flat', 'warn', 'More than an index entry', `${house.join(' · ')}. A description is routing plus trigger phrases; the detail goes to a file under references/.`, 'House rule\nA description is an index entry: routing plus trigger phrases, with the detail in references/<leaf>.md.', { id: a.id, finding: 'house' })
+      ? flagRow('list-flat', 'warn', 'More than an index entry', `${house.join(' · ')}. A description is routing plus trigger phrases; the detail goes to a file under references/.`, 'House rule\nA description is an index entry: routing plus trigger phrases, with the detail in references/<leaf>.md.', a.remote ? undefined : { id: a.id, finding: 'house' })
       : null,
     r.body.long
-      ? flagRow('file', w && !w.uses ? 'quiet' : 'warn', 'SKILL.md is long', bodyLine(a, r), `Anthropic's guidance\nKeep the SKILL.md body under ${SLIM.bodyLines} lines and link reference files from it.`, { id: a.id, finding: 'body' })
+      ? flagRow('file', w && !w.uses ? 'quiet' : 'warn', 'SKILL.md is long', bodyLine(a, r), `Anthropic's guidance\nKeep the SKILL.md body under ${SLIM.bodyLines} lines and link reference files from it.`, a.remote ? undefined : { id: a.id, finding: 'body' })
       : null,
     r.body.long && sections.length
       ? el(
           'div',
           { className: 'sl-sections' },
           el('div', { className: 'sl-sub' }, 'Largest sections, to move into reference files'),
-          el(
-            'div',
-            { className: 'sl-bars' },
-            sections.map(s => barRow({ glyph: 'symbol-string', label: s.title, tokens: s.tokens, max, tone: '', title: `${s.title}\nFrom line ${s.line}, ${plural(s.lines, 'line')}, ${fmtTokens(s.tokens)} tokens. Opens SKILL.md there.`, open: () => openAt(a.file, s.line) }))
+          barTable(
+            sections.map(s => ({ glyph: 'symbol-string', label: s.title, tokens: s.tokens, max, tone: '', title: `${s.title}\nFrom line ${s.line}, ${plural(s.lines, 'line')}, ${fmtTokens(s.tokens)} tokens. Opens SKILL.md there.`, open: () => openAt(a.file, s.line) })),
+            'Largest sections'
           )
         )
       : null
@@ -162,37 +156,59 @@ export function slimCard(a: Asset, r: SlimReport | undefined): HTMLElement | nul
 const FLAGS = {
   none: ['Not linked', "Not linked from SKILL.md\nNothing in SKILL.md points to this file, so Claude never reads it. Link it from SKILL.md, or remove it.", 'bad'],
   nested: ['Two levels deep', "Only another reference links to it\nAnthropic's guidance is to link reference files directly from SKILL.md, one level deep.", 'warn'],
-  giant: ['Giant', `Over ${SLIM.giant} tokens\nClaude reads the whole file when it opens it. Split it by topic.`, 'warn'],
+  giant: ['Size', `Size\nOver ${SLIM.giant} tokens: Claude reads the whole file when it opens it. Split it by topic.`, 'warn'],
   tiny: ['Tiny', `Under ${SLIM.tiny} tokens\nA file this small costs a read of its own. Merge the ones that belong together.`, 'quiet'],
 } as const;
 
-/** The References tab: every reference file with its tokens, the largest first, and what is wrong with its place in the skill. */
-export function spreadCard(a: Asset, r: SlimReport, open: (rel: string) => void): HTMLElement {
+/** The flags a skill's references carry, each once, in the words of the row tags: no counts. */
+export const flagWords = (r: SlimReport): string[] => [r.spread.giant.length ? FLAGS.giant[0] : '', r.spread.nested.length ? FLAGS.nested[0] : '', r.spread.orphan.length ? FLAGS.none[0] : '', r.spread.manyTiny ? FLAGS.tiny[0] : ''].filter(Boolean);
+
+/** Repair for the References list: the Claude mark, then one Repair button; null while no reference carries a flag. */
+export function repairGroup(a: Asset, r: SlimReport): HTMLElement | null {
+  return flagWords(r).length
+    ? aiGroup(
+        '',
+        el(
+          'button',
+          {
+            type: 'button',
+            className: 'view-tab dg-mode',
+            'data-repair': a.id,
+            title: 'Repair\nA new Claude in a terminal fixes every flag on these references: it splits the long ones, flattens the nesting, links or removes the unlinked and merges the tiny. It asks what it needs to know first.',
+            'aria-label': 'Repair',
+            onclick: () => (hideHover(), vscode.postMessage({ type: 'repairReferences', id: a.id })),
+          },
+          icon('wrench'),
+          el('span', {}, 'Repair')
+        )
+      )
+    : null;
+}
+
+/** The References list: the flag chips (each its word alone, no row when nothing is flagged), then every reference file with its tokens, the largest first, and what is wrong with its place in the skill. */
+export function spreadBody(r: SlimReport, open: (rel: string) => void): (HTMLElement | null)[] {
   const max = Math.max(1, ...r.refs.map(x => x.tokens));
-  const total = r.refs.reduce((n, x) => n + x.tokens, 0);
   const chip = (glyph: string, text: string, tone: Tone = '', tip?: string) => el('span', { className: `dv-chip${tone ? ` ${tone}` : ''}`, title: tip }, icon(glyph), text);
-  return card(
-    'References',
-    r.refs.length,
-    el(
-      'div',
-      { className: 'sl-sum' },
-      chip('files', `${fmtTokens(total)} tokens in all`),
-      r.spread.orphan.length ? chip('debug-disconnect', `${r.spread.orphan.length} not linked`, 'bad', FLAGS.none[1]) : null,
-      r.spread.nested.length ? chip('type-hierarchy', `${r.spread.nested.length} two levels deep`, 'warn', FLAGS.nested[1]) : null,
-      r.spread.giant.length ? chip('arrow-both', `${r.spread.giant.length} giant`, 'warn', FLAGS.giant[1]) : null,
-      r.spread.manyTiny ? chip('dash', `${r.spread.tiny.length} tiny`, 'warn', `Many tiny files\n${FLAGS.tiny[1].split('\n')[1]}`) : null
-    ),
-    el(
-      'div',
-      { className: 'sl-bars' },
+  return [
+    flagWords(r).length
+      ? el(
+          'div',
+          { className: 'sl-sum' },
+          r.spread.orphan.length ? chip('debug-disconnect', FLAGS.none[0], 'bad', FLAGS.none[1]) : null,
+          r.spread.nested.length ? chip('type-hierarchy', FLAGS.nested[0], 'warn', FLAGS.nested[1]) : null,
+          r.spread.giant.length ? chip('arrow-both', 'Size', 'warn', FLAGS.giant[1]) : null,
+          r.spread.manyTiny ? chip('dash', FLAGS.tiny[0], 'warn', `Many tiny files\n${FLAGS.tiny[1].split('\n')[1]}`) : null
+        )
+      : null,
+    barTable(
       r.refs.map(x => {
         const flags = [x.link === 'none' ? FLAGS.none : x.link === 'nested' ? FLAGS.nested : undefined, x.size ? FLAGS[x.size] : undefined].filter(Boolean) as unknown as [string, string, Tone][];
         const tone: Tone = x.link === 'none' ? 'bad' : x.link === 'nested' || x.size === 'giant' ? 'warn' : x.size === 'tiny' ? 'quiet' : '';
-        return barRow({ path: true, glyph: 'markdown', label: x.rel, tokens: x.tokens, max, tone, flags, title: `${x.rel}\n${plural(x.lines, 'line')}, ${fmtTokens(x.tokens)} tokens. Opens the file.`, open: () => open(x.rel) });
-      })
-    )
-  );
+        return { path: true, glyph: 'markdown', label: x.rel, tokens: x.tokens, max, tone, flags, title: `${x.rel}\n${plural(x.lines, 'line')}, ${fmtTokens(x.tokens)} tokens. Opens the file.`, open: () => open(x.rel) };
+      }),
+      'References'
+    ),
+  ];
 }
 
 // The Skills type page: the description's tokens, and what they cost over the sessions it was listed in.

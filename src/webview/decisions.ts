@@ -4,7 +4,8 @@ import { promptParts } from '../shared/event-layers';
 import { state, total } from './core';
 import { clip, el, fmtDur, fmtTime, icon, svg } from './dom';
 import { hideHover, placeCard } from './hover';
-import { AGENT_STATUS, STATUS_TONE, colorsOf, endOfAgent, modeSwitch, widthOf } from './session-common';
+import { AGENT_STATUS, STATUS_TONE, colorsOf, endOfAgent, widthOf } from './session-common';
+import { tabBar } from './repo-page';
 import { bindAgent, laneName } from './timeline';
 
 export const ACTIONS = ['delegated', 'worked on the main thread', 'followed up an agent', 'answered directly'];
@@ -272,9 +273,9 @@ export function drawDecisions(host, d) {
     root.append(g);
   };
   drawNode(tree);
-  const modes = modeSwitch(host, DECISION_MODES, mode, 'Decision views', id => {
+  const modes = tabBar(DECISION_MODES, mode, id => {
     state.decisionMode = id;
     drawDecisions(host, d);
-  });
+  }, 'Decision views', { host });
   host.replaceChildren(modes, root);
 }

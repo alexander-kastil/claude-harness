@@ -1,13 +1,13 @@
 // @ts-nocheck
 // GitHub Repo overview, marketplace health, a marketplace's page and the scaffold form.
-import { checkBadge, checkText, command, persist, select, showPage, showRepo, state, std, vscode } from './core';
+import { checkBadge, checkText, command, isOwnMarket, persist, select, showPage, showRepo, state, std, vscode } from './core';
 import { confirmAt } from './confirm';
 import { aiGroup, countHead, el, icon, iconBtn, pageHead, plural, stateTag } from './dom';
 import { askDrawing, drawState, drawingFigure, drawingId, drawsWhat } from './drawing';
 import { hideHover } from './hover';
 import { renderMain } from './main';
 import { syncMarket, syncPlugin } from './sync';
-import { gridTable } from './tables';
+import { gridTable, groupHead } from './tables';
 
 export const liveCheck = r => state.checks[r.id] || { state: r.checkState };
 
@@ -79,6 +79,9 @@ export function renderRepoOverview() {
 
 export const SOURCE_ICONS = { github: 'github', git: 'source-control', directory: 'folder', file: 'file', url: 'globe' };
 
+// The icon of a marketplace in every list of them: ours (the one classification, isOwnMarket in core) is a folder, the rest show their kind of source.
+export const marketIcon = m => (isOwnMarket(m) ? 'folder' : SOURCE_ICONS[m.kind] ?? 'question');
+
 // One token per kind of source, the short name beside it; the full source and the folder on disk are in the hover card.
 const SOURCE_TOKENS = { github: 'github', git: 'git', directory: 'local', file: 'file', url: 'url' };
 const sourceToken = m => SOURCE_TOKENS[m.kind] ?? m.kind;
@@ -87,6 +90,8 @@ const sourceName = m => {
   if (m.kind === 'url' || m.kind === 'git') return String(m.source).replace(/^[a-z+]+:\/\//, '').replace(/\.git$/, '');
   return m.source;
 };
+// The line beside a marketplace's name, on Marketplace health and on the Plugins page's headings.
+export const sourceLine = m => `${sourceToken(m)} · ${sourceName(m)}`;
 export const sourceTip = m => [`Source · ${sourceToken(m)}`, m.source, m.location && m.location !== m.source ? `Installed at ${m.location}` : ''].filter(Boolean).join('\n');
 
 // The version and sync columns of a marketplace's plugins, on Marketplace health and on the marketplace's own page.
@@ -110,10 +115,11 @@ const syncCols = m => [
   })(),
 ];
 
-// The marketplaces of the health page whose plugin table is folded; a click on the head folds or opens one, the page head all of them.
-const foldedMarkets = new Set();
-
 const pluginAsset = key => state.views.flatMap(v => (v.categories.find(c => c.kind === 'plugin') || { items: [] }).items).find(a => a.name === key);
+
+// The fold state of the page's groups and marketplaces is the shared one of the type pages (state.foldedGroups, remembered).
+const marketKey = m => `market|${m.name}`;
+const groupKey = title => `page|marketplaces|${title}`;
 
 export function renderMarkets() {
   const list = state.markets;
@@ -122,46 +128,55 @@ export function renderMarkets() {
   else if (!list.length) body.append(el('div', { className: 'empty flush' }, 'No marketplace registered. Add one with claude plugin marketplace add.'));
   else {
     // The owner's own marketplaces, the directory sources on disk, come first as a group of their own.
-    const local = list.filter(m => m.kind === 'directory');
-    const hosted = list.filter(m => m.kind !== 'directory');
+    const local = list.filter(m => isOwnMarket(m));
+    const hosted = list.filter(m => !isOwnMarket(m));
     const groups = [local.length ? ['Local, on disk', 'folder', local] : null, hosted.length ? [local.length ? 'Hosted' : '', 'cloud', hosted] : null].filter(Boolean);
     for (const [title, glyph, items] of groups) {
-      if (title) body.append(el('div', { className: 'group-label market-group' }, icon(glyph), title, el('span', { className: 'count' }, String(items.length))));
+      const foldedGroup = !!title && state.foldedGroups.has(groupKey(title));
+      if (title) body.append(groupHead('origin-label', groupKey(title), foldedGroup, glyph, title, items.length, renderMain));
+      if (foldedGroup) continue;
       for (const m of items) {
-      const ahead = m.plugins.filter(p => p.ahead).length;
-      body.append(
-        el(
-          'div',
-          { className: 'recent' },
-          el('div', { className: 'market-head', onclick: e => (e.target.closest('button') ? undefined : (foldedMarkets.has(m.name) ? foldedMarkets.delete(m.name) : foldedMarkets.add(m.name), renderMain())) }, icon('package'), el('span', { className: 'label', role: 'button', tabindex: '0', 'aria-expanded': String(!foldedMarkets.has(m.name)), onkeydown: e => { if (e.key !== 'Enter' && e.key !== ' ') return; e.preventDefault(); foldedMarkets.has(m.name) ? foldedMarkets.delete(m.name) : foldedMarkets.add(m.name); renderMain(); } }, m.name), el('span', { className: 'market-source', title: sourceTip(m) }, icon(SOURCE_ICONS[m.kind] ?? 'question'), `${sourceToken(m)} · ${sourceName(m)}`), ahead ? el('span', { className: 'tag warn' }, `${ahead} ahead`) : null, el('span', { className: 'spacer' }),
-            m.kind === 'directory' ? el('button', { className: 'secondary', onclick: () => command('renameMarketplace', { market: m.name }) }, icon('edit'), 'Rename...') : null),
-          foldedMarkets.has(m.name)
-            ? null
-            : m.plugins.length
-              ? gridTable(
-                  [{ head: 'Plugin', track: 'minmax(120px, 2fr)', cls: 'at-name', cell: p => [icon('extensions'), el('span', { className: 'at-label' }, p.name)] }, ...syncCols(m)],
-                  m.plugins.map(p => {
-                    const a = pluginAsset(p.key);
-                    return a ? Object.assign({}, p, { open: () => select(a.id) }) : p;
-                  }),
-                  `Plugins of ${m.name}`
-                )
-              : el('div', { className: 'empty flush' }, 'None installed')
-        )
-      );
+        const ahead = m.plugins.filter(p => p.ahead).length;
+        const folded = state.foldedGroups.has(marketKey(m));
+        body.append(
+          el(
+            'div',
+            { className: 'recent' },
+            groupHead('origin-label market-heading', marketKey(m), folded, 'package', m.name, m.plugins.length, renderMain, undefined, [
+              el('span', { className: 'market-source', title: sourceTip(m) }, icon(SOURCE_ICONS[m.kind] ?? 'question'), `${sourceToken(m)} · ${sourceName(m)}`),
+              ahead ? el('span', { className: 'tag warn' }, `${ahead} ahead`) : null,
+              el('span', { className: 'spacer' }),
+              isOwnMarket(m) ? el('button', { className: 'secondary', onclick: e => (e.stopPropagation(), command('renameMarketplace', { market: m.name })) }, icon('edit'), 'Rename...') : null,
+            ]),
+            folded
+              ? null
+              : m.plugins.length
+                ? gridTable(
+                    [{ head: 'Plugin', track: 'minmax(120px, 2fr)', cls: 'at-name', cell: p => [icon('extensions'), el('span', { className: 'at-label' }, p.name)] }, ...syncCols(m)],
+                    m.plugins.map(p => {
+                      const a = pluginAsset(p.key);
+                      return a ? Object.assign({}, p, { open: () => select(a.id) }) : p;
+                    }),
+                    `Plugins of ${m.name}`
+                  )
+                : el('div', { className: 'empty flush' }, 'None installed')
+          )
+        );
       }
     }
   }
-  return el('section', { className: 'main' }, countHead('package', 'Marketplace health', list ? plural(list.length, 'marketplace') : 'Reading...', list && list.length ? foldAll(list) : null, iconBtn('refresh', 'Reload', () => vscode.postMessage({ type: 'marketplaces' }))), body);
+  return el('section', { className: 'main' }, countHead('package', 'Marketplaces', list ? plural(list.length, 'marketplace') : 'Reading...', list && list.length ? foldAll(list) : null, iconBtn('refresh', 'Reload', () => vscode.postMessage({ type: 'marketplaces' }))), body);
 }
 
 // One toggle for the page head: folds every marketplace while any is open, else opens them all.
 function foldAll(list) {
-  const anyOpen = list.some(m => !foldedMarkets.has(m.name));
+  // The group heads fold with the marketplaces: one toggle for all of them.
+  const keys = [...list.map(marketKey), ...(list.some(m => isOwnMarket(m)) ? [groupKey('Local, on disk')] : []), ...(list.some(m => isOwnMarket(m)) && list.some(m => !isOwnMarket(m)) ? [groupKey('Hosted')] : [])];
+  const anyOpen = keys.some(k => !state.foldedGroups.has(k));
   return iconBtn(anyOpen ? 'collapse-all' : 'expand-all', anyOpen ? 'Collapse all' : 'Expand all', () => {
     hideHover();
-    if (anyOpen) list.forEach(m => foldedMarkets.add(m.name));
-    else foldedMarkets.clear();
+    for (const k of keys) anyOpen ? state.foldedGroups.add(k) : state.foldedGroups.delete(k);
+    persist();
     renderMain();
   });
 }
@@ -203,7 +218,7 @@ export function renderMarket() {
   const enabled = m ? m.plugins.filter(p => p.enabled).length : 0;
   const ahead = m ? m.plugins.filter(p => p.ahead).length : 0;
   const { running, drawn: done, error } = drawState(drawn);
-  const back = page.back ? iconBtn('arrow-left', page.back.label, page.back.go) : iconBtn('arrow-left', 'Back to Marketplace health', () => showPage('marketplaces'));
+  const back = page.back ? iconBtn('arrow-left', page.back.label, page.back.go) : iconBtn('arrow-left', 'Back to Marketplaces', () => showPage('marketplaces'));
   const head = countHead(
     'package',
     page.name,
