@@ -881,11 +881,14 @@ export function scan(scope: HarnessScope): Category[] {
 
   for (const name of ['settings.json', 'settings.local.json']) {
     const file = path.join(root, name);
-    if (!fs.existsSync(file)) continue;
+    const exists = fs.existsSync(file);
+    // The global settings.json is listed even before it exists: its form creates it with the first change.
+    if (!exists && !(scope.id === 'global' && name === 'settings.json')) continue;
+    const keys = Object.keys(exists ? readJson(file) : {}).length;
     items.get('settings')!.push(
       make('settings', name, {
         name,
-        description: `${Object.keys(readJson(file)).length} ${Object.keys(readJson(file)).length === 1 ? 'key' : 'keys'}`,
+        description: exists ? `${keys} ${keys === 1 ? 'key' : 'keys'}` : 'not created yet',
         file,
         mtime: mtimeOf(file),
       })

@@ -2,6 +2,14 @@
 
 All notable changes to Claude Harness are listed here, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions with no version change in the package.json history (0.1.3, 0.1.5 to 0.1.18, 0.1.20 to 0.1.24, 0.1.27, 0.2.1 and 0.2.3 to 0.2.11) and development builds (0.2.14 to 0.2.22, 0.2.24 to 0.2.30, 0.2.32 to 0.2.34, 0.2.36 to 0.2.44, 0.3.0, 0.3.2, 0.4.1 to 0.4.3, 0.5.2 and 0.5.3) have no entry.
 
+## [Unreleased]
+
+### Added
+
+- Settings: the global `settings.json` opens on a Form tab that lists every property Claude Code accepts, set or not, with its description and default, and edits the simple ones in place; each change writes one key and keeps comments and line endings. Properties another page edits link to it, complex ones show their JSON, and managed-only and `~/.claude.json` keys are hidden. The form reads the settings schema bundled with the extension, plus the keys the settings reference documents before the schema has them. See [Settings](docs/settings.md#the-settings-form).
+- Environment variables: a page under Settings for the `env` block of the global `settings.json`, beside every variable Claude Code documents with its purpose; it shows the values VS Code's environment sets, masks secrets, and marks launch-only and deprecated variables. See [Environment variables](docs/env-vars.md).
+- Settings: the global `settings.json` is listed before it exists, and the first change in its form creates it.
+
 ## [2.1.0] - 2026-12-01
 
 ### Added

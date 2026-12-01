@@ -4,7 +4,7 @@ import type { CheckSummary } from '../constitution';
 import type { Field, ScopeView } from '../harness';
 import type { McpInfo } from '../probe';
 import type { PermissionsData, PromptedResult } from '../permissions';
-import type { Detail, DistCheck, DistNote, ListLimits, Progress, Standard, UsageSession } from '../shared/messages';
+import type { Detail, DistCheck, DistNote, EnvVarsData, ListLimits, Progress, Standard, UsageSession } from '../shared/messages';
 
 export interface Draft {
   fields: Field[];
@@ -79,6 +79,13 @@ export interface State {
   routines?: any;
   /** The Routines page: the chip (all, cloud, repos), the open row key and the last write's outcome. */
   routinesPage?: { filter: string; open?: string; note?: string };
+  // settings form
+  /** The form tab of the global settings.json: the search, the Only set filter, the open groups and the control that had focus, kept across refreshes. */
+  settingsForm?: { query: string; definedOnly: boolean; open: string[]; focus?: string; inputError?: { key: string; message: string } };
+  // env vars
+  /** The Environment variables page: what the host read, and the search, the Only set filter, the secrets shown in clear and a refused value. */
+  envVarsData?: EnvVarsData;
+  envVarsPage?: { query: string; definedOnly: boolean; revealed: Record<string, { file?: string; env?: string }>; inputError?: { name: string; message: string }; focus?: string };
   // permissions
   /** The Permissions page: the rules the host read, the tools that asked in the period, and what the page shows. */
   permissionsData?: PermissionsData;

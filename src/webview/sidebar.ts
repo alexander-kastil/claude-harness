@@ -9,6 +9,7 @@ import { hideHover, hover, placeCard } from './hover';
 import { showKindPage } from './kind-page';
 import { render } from './main';
 import { marketIcon, sourceTip } from './pages';
+import { envVarsNavRow } from './env-vars';
 import { permissionsNavRow } from './permissions';
 import { splitDescription } from './refs';
 import { sessionDesc, sessionIcon, showSession, showSessionsPage } from './sessions';
@@ -245,6 +246,8 @@ export function renderCategories(list, view, q, nested) {
     }
     // permissions
     if (cat.kind === 'settings' && view.id === 'global') list.append(permissionsNavRow(treeItem, base + 1));
+    // env vars
+    if (cat.kind === 'settings' && view.id === 'global') list.append(envVarsNavRow(treeItem, base + 1, () => showPage('env-vars')));
     if (!items.length) list.append(el('div', { className: 'empty' }, 'None'));
     const row = a => {
       const selected = state.detail && state.detail.asset.id === a.id;

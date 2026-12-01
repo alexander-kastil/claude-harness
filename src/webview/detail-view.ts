@@ -17,6 +17,7 @@ import { renderMain } from './main';
 import { eventsCard } from './map';
 import { modActivityOf } from './trace';
 import { renderMarkdown } from './markdown';
+import { settingsFormBody } from './settings-form';
 import type { MdHeading } from './markdown';
 import { fmtTokens, mentionedBy, mentionsOf, originText, refChip, resolve, resolveSpan, splitDescription, tokens } from './refs';
 import type { Entry } from './refs';
@@ -874,6 +875,16 @@ function codeView(d: Detail, body: string): Child[] {
     // The header badges already name the kind and the scope; the card appears when there is a description or an origin to add.
     hero(a, viewOf(a.scope) || undefined, undefined, a.description || ''),
     tabbed(a, [
+      // settings form: the global settings.json opens on its form; the tab picked last is remembered like any other.
+      d.form
+        ? {
+            id: 'form',
+            label: 'Form',
+            glyph: 'list-selection',
+            about: 'Every property Claude Code accepts in this file, set or not, with its description.',
+            body: ((form: NonNullable<Detail['form']>) => () => settingsFormBody({ ...d, form }))(d.form),
+          }
+        : null,
       {
         id: 'doc',
         label,

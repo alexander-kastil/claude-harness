@@ -11,6 +11,7 @@ import { onHuntMessage, renderHunt } from './hunt';
 import { onBrowserHuntMessage, renderBrowserHunt } from './browser-hunt';
 import { onHandoverMessage, renderHandover } from './handover';
 import { onChatMessage, renderCoworkArtifacts, renderCoworkChat, renderCoworkChats } from './cowork-chats';
+import { askEnvVars, onEnvVarsMessage, renderEnvVars } from './env-vars';
 import { onPermissionsMessage, renderPermissions } from './permissions';
 import { renderInit, renderMarket, renderMarkets, renderRepoOverview } from './pages';
 import { renderRepo } from './repo-page';
@@ -51,6 +52,9 @@ export function renderMain() {
         ? renderBrowserHunt()
       : state.page === 'permissions'
         ? renderPermissions()
+      // env vars
+      : state.page === 'env-vars'
+        ? renderEnvVars()
       // usage-history
       : state.page === 'usage-history'
         ? renderUsageHistoryPage()
@@ -166,6 +170,8 @@ onMessage(m => {
     if (m.lists) state.lists = m.lists;
     state.coworkShow = m.coworkShow !== false;
     repaintForChecks(before, true);
+    // env vars: settings.json changed elsewhere, so the open page reads it again.
+    if (state.page === 'env-vars' && !state.detail) askEnvVars();
   } else if (m.type === 'checks') {
     // A check started or finished; the views are unchanged, and checks that read the same repaint nothing.
     if (JSON.stringify(m.checks || {}) === JSON.stringify(state.checks)) return;
@@ -194,6 +200,9 @@ onMessage(m => {
     // worktrees
     state.worktrees = { ...state.worktrees, [m.scope]: m };
     if (state.repo === m.scope && state.repoTab === 'worktrees' && !state.detail) keepMainScroll(renderMain);
+  } else if (m.type === 'envVarsData' || m.type === 'envVarsRevealed') {
+    // env vars
+    onEnvVarsMessage(m);
   } else if (m.type === 'permissionsData' || m.type === 'permissionsPrompted') {
     // permissions
     onPermissionsMessage(m, () => {
@@ -392,7 +401,8 @@ onMessage(m => {
     if (m.external && isDirty()) return;
     // A refresh's copy of the element that was open when it began never replaces the one a click has opened since.
     if (m.external && state.detail && m.detail && m.detail.asset.id !== state.detail.asset.id) return;
-    if (m.external && m.detail && state.detail && snapshot(m.detail) === snapshot(state.detail) && m.detail.asset.enabled === state.detail.asset.enabled) return;
+    // The settings form changes without the file: a schema update or a refused write still redraws the page.
+    if (m.external && m.detail && state.detail && snapshot(m.detail) === snapshot(state.detail) && m.detail.asset.enabled === state.detail.asset.enabled && JSON.stringify(m.detail.form) === JSON.stringify(state.detail.form)) return;
     const before = state.detail && state.detail.asset.id;
     state.detail = m.detail;
     // A save, or another element than the one on screen, lands in View.
