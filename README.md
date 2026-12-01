@@ -10,6 +10,8 @@ Replay a session to any checkpoint, see what each agent and skill cost, build pl
 
 Best of all: once you have visualized and configured a scenario, you continue the task in a Claude terminal that opens with that context already filled in.
 
+**New in 2.1.0: MCP servers in depth.** A server's page now lists the skills it serves over MCP as read-only skill pages, then its prompts, whether it asks you for input (elicitation), key and OAuth 2.1 sign-in in an AUTH group, and the tools of claude.ai connectors, read from your Claude Code sessions. See [MCP servers in depth](#mcp-servers-in-depth).
+
 ![Claude Harness in action](docs/images/harness-demo.gif)
 
 [Watch the film as MP4](https://github.com/alexander-kastil/claude-harness/blob/master/docs/images/harness-demo.mp4)
@@ -85,6 +87,8 @@ An MCP server's page shows what the server offers and how it is authenticated, f
 - **Elicitation:** a row says whether the server asks you for input during a call, read from the server's own source when it lies beside the config file.
 - **AUTH:** a group shows how the server authenticates. A key kept in a Windows user variable is checked by name, with **Use a key** to set it. **Sign in** runs MCP's OAuth 2.1 flow in your browser, and **Sign out** removes the token. Tokens stay in the secret store and are never logged.
 - **Tools without a connection:** the tool list of a claude.ai connector, or of a server that cannot be reached, is read from Claude Code's own session records.
+
+![An MCP server page with the OAuth and Key rows of the AUTH group and its Skills tab](docs/images/mcp-server-auth.png)
 
 See [MCP servers](docs/mcp-servers.md).
 

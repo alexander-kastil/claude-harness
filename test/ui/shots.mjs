@@ -1,46 +1,26 @@
-// README screenshots from the owner's own harness: a separate VS Code window (scratch user data, the real home) loads the
-// working tree in the owner's Dracula Theme Soft and writes the four README shots straight into docs/images at 1x, cropped to
-// the page area. Nothing is pressed that writes: only pages, tabs and rows.
+// README screenshots from the test fixture: a separate VS Code window (scratch user data and a scratch home with made-up repos,
+// sessions, plugins and MCP servers, never the owner's own data) loads the working tree in Dracula Theme Soft and writes the
+// README shots straight into docs/images at 1x, cropped to the page area. Nothing is pressed that writes: only pages, tabs and rows.
 //
 //   npm run shots                         all shots
-//   npm run shots -- session editor       only these (session, editor, plugin-hunter, automation-hunter)
+//   npm run shots -- session editor       only these (session, editor, agents-used, marketplaces, map-denied, mcp, handover, plugin-hunter, automation-hunter)
 //
 // SHOTS_SESSION  a phrase of the title of the listed session to open (default: the listed session with the most agents)
-// SHOTS_AGENT    the agent to open in the editor (default: the global agent with the longest instructions)
-// SHOTS_REPOS    the repo folders, separated by ';' (default: claudeHarness.repoFolders of your own VS Code settings)
+// SHOTS_AGENT    the agent to open in the editor (default: code-reviewer)
+// SHOTS_ROOT     the scratch folder of the window and its fixture (default: D:/claude-scratch/demo)
 // SHOTS_OUT      where the PNGs go (default: docs/images)
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
 import { Session, sleep } from './harness.mjs';
 import { repoRoot } from './fixture.mjs';
 
 const OUT = path.resolve(process.env.SHOTS_OUT || path.join(repoRoot, 'docs', 'images'));
 const HEIGHT = 1000;
 const HOME = os.homedir();
-const CLAUDE = path.join(HOME, '.claude');
 const wanted = process.argv.slice(2);
 const want = name => !wanted.length || wanted.includes(name);
-
-/** The repo folders of the owner's own VS Code, read from settings.json (JSONC: only the one array is parsed). */
-function repoFolders() {
-  if (process.env.SHOTS_REPOS) return process.env.SHOTS_REPOS.split(';').filter(Boolean);
-  const file = process.platform === 'win32' ? path.join(process.env.APPDATA || '', 'Code', 'User', 'settings.json') : path.join(HOME, '.config', 'Code', 'User', 'settings.json');
-  try {
-    const m = fs.readFileSync(file, 'utf8').match(/"claudeHarness\.repoFolders"\s*:\s*(\[[^\]]*\])/);
-    return m ? JSON.parse(m[1].replace(/,\s*\]/, ']')) : [];
-  } catch {
-    return [];
-  }
-}
-
-/** The global agent with the longest instructions. */
-function richestAgent() {
-  const dir = path.join(CLAUDE, 'agents');
-  const files = fs.existsSync(dir) ? fs.readdirSync(dir).filter(f => f.endsWith('.md')) : [];
-  return files.map(f => ({ name: f.replace(/\.md$/, ''), size: fs.statSync(path.join(dir, f)).size })).sort((a, b) => b.size - a.size)[0]?.name;
-}
 
 /** The owner's Dracula Theme copied read-only into the instance's extensions folder and registered there; without it the window
  *  falls back to Default Dark Modern without an error. */
@@ -54,50 +34,15 @@ function installDracula(ext) {
   fs.writeFileSync(path.join(ext, 'extensions.json'), JSON.stringify([entry]));
 }
 
-/** A window on the real home; the scratch user data keeps the owner's own VS Code window and settings untouched. */
-class RealSession extends Session {
-  async start() {
-    if (await this.listening()) throw new Error(`Port ${this.port} is busy; set UI_PORT`);
-    fs.rmSync(this.ud, { recursive: true, force: true });
-    fs.mkdirSync(this.ext, { recursive: true });
-    const repos = repoFolders();
+/** The test fixture's window (a scratch home with made-up repos, sessions and plugins, never the owner's own), in Dracula Theme Soft. */
+class FixtureSession extends Session {
+  settings(extra = {}) {
     installDracula(this.ext);
-    this.settings({ 'claudeHarness.repoFolders': repos, 'workbench.colorTheme': 'Dracula Theme Soft' });
-    this.windowOnSecondScreen();
-    const args = [`--user-data-dir=${this.ud}`, `--extensions-dir=${this.ext}`, `--extensionDevelopmentPath=${repoRoot}`, `--remote-debugging-port=${this.port}`, '--new-window', '--skip-welcome', '--skip-release-notes', '--disable-workspace-trust'];
-    if (repos[0] && fs.existsSync(repos[0])) args.push(repos[0]);
-    spawn(this.code, args, { detached: true, stdio: 'ignore' }).unref();
-    for (let i = 0; i < 60; i++) {
-      await sleep(1000);
-      try {
-        if ((await this.targets()).some(t => t.type === 'page')) break;
-      } catch {}
-    }
-    await this.connectPage();
-    for (let i = 0; i < 60; i++) {
-      if (await this.pageEv(() => [...document.querySelectorAll('.statusbar-item')].some(e => /Claude|Harness/.test(e.textContent)))) return;
-      await sleep(1000);
-    }
-    throw new Error('The Claude Harness status bar item never appeared: the extension did not activate');
-  }
-
-  async connectPage() {
-    const page = (await this.targets()).find(t => t.type === 'page');
-    const ws = new WebSocket(page.webSocketDebuggerUrl);
-    let id = 0;
-    const pending = new Map();
-    ws.onmessage = e => {
-      const m = JSON.parse(e.data);
-      if (m.id) pending.get(m.id)?.(m);
-    };
-    await new Promise((resolve, reject) => ((ws.onopen = resolve), (ws.onerror = reject)));
-    const send = (method, params = {}) => new Promise(resolve => { const i = ++id; pending.set(i, resolve); ws.send(JSON.stringify({ id: i, method, params })); });
-    this.page = { ws, send, close: () => ws.close() };
-    await send('Page.enable');
+    super.settings({ 'workbench.colorTheme': 'Dracula Theme Soft', ...extra });
   }
 }
 
-const s = new RealSession({ root: path.join(os.tmpdir(), 'claude-harness-shots'), port: Number(process.env.UI_PORT || 9512) });
+const s = new FixtureSession({ root: process.env.SHOTS_ROOT || 'D:/claude-scratch/demo', port: Number(process.env.UI_PORT || 9512), livePid: process.pid });
 s.waitMs = 30000;
 
 /** The window sized so the page area (the webview right of its own nav column) is `width` CSS pixels wide, at 1x: the width of
@@ -125,9 +70,11 @@ async function closeSideBar() {
 }
 
 /** One PNG of the union of the visible matches of `selectors`, at most `maxHeight` CSS pixels tall. */
-async function shoot(name, selectors, { width, height, maxHeight = HEIGHT, pad = 0 } = {}) {
+async function shoot(name, selectors, { width, height, maxHeight = HEIGHT, pad = 0, prepare } = {}) {
   await closeSideBar();
   await frame(width, height);
+  // What the resize would undo (a focused chip's hover card, a scroll position) is set after it.
+  if (prepare) await prepare();
   const box = await s.ev(
     (D, selectors, pad) => {
       const rects = selectors.flatMap(sel => [...D.querySelectorAll(sel)].filter(e => e.getClientRects().length).slice(0, 1).map(e => e.getBoundingClientRect()));
@@ -146,7 +93,7 @@ async function shoot(name, selectors, { width, height, maxHeight = HEIGHT, pad =
     return { x: f.left, y: f.top };
   });
   const clip = { x: box.x + outer.x, y: box.y + outer.y, width: box.width, height: Math.min(box.height, maxHeight), scale: 1 };
-  const shot = await s.page.send('Page.captureScreenshot', { format: 'png', clip, captureBeyondViewport: true });
+  const shot = await s.page.send('Page.captureScreenshot', { format: 'png', clip, captureBeyondViewport: !prepare });
   fs.mkdirSync(OUT, { recursive: true });
   const file = path.join(OUT, `${name}.png`);
   fs.writeFileSync(file, Buffer.from(shot.result.data, 'base64'));
@@ -164,7 +111,7 @@ const home = async () => {
 async function sessionShots() {
   await home();
   await s.mouse('.overview-tabs .view-tab', 'Last sessions');
-  await sleep(15000); // the window's session index fills in the background: the first list is an older, partial one
+  await sleep(3000);
   // The listed session with the most agents (the Agents column), unless SHOTS_SESSION names one by a phrase of its title.
   const label = await s.ev((D, phrase) => {
     const rows = [...D.querySelectorAll('.main [role=row]')].filter(e => e.getClientRects().length && e.querySelector('.at-label') && !e.textContent.includes('\\'));
@@ -178,12 +125,14 @@ async function sessionShots() {
   await s.waitFor(D => D.querySelector('.cost-card') && D.querySelector('.kpis'));
   await s.mouse('.view-tabs .view-tab', 'Delegation map');
   await sleep(800);
+  await s.ev(D => (D.querySelector('.main-body').scrollTop = 0));
+  await sleep(300);
   // What it cost, who spent it, the four KPIs and the start of the Delegation map.
   await shoot('session-overview', ['.main-head', '.cost-card', '.kpis', '.recent'], { width: 1280, maxHeight: 1016, pad: 8 });
 }
 
 async function editorShot() {
-  const name = process.env.SHOTS_AGENT || richestAgent();
+  const name = process.env.SHOTS_AGENT || 'code-reviewer';
   if (!name) return console.log('skip editor: no global agent');
   console.log(`editor: ${name}`);
   await home();
@@ -252,7 +201,194 @@ async function hunterShot(title, file, message, info, ready, size) {
   await shoot(file, ['.main'], { ...size, maxHeight: size.height });
 }
 
+const openType = async (tile, title) => {
+  await home();
+  await s.mouse('.main .overview .tile', tile);
+  await s.waitFor((D, t) => D.querySelector('.main-head h1')?.textContent.trim() === t, title || tile);
+};
+
+async function agentsUsedShot() {
+  await openType('Agents');
+  // Until the usage index exists the Used column says "not counted yet": the button builds it from the fixture's transcripts.
+  if (await s.ev(D => !!D.querySelector('.main .count-usage'))) await s.mouse('.main .count-usage', '');
+  await s.waitFor(D => !D.querySelector('.main .count-usage') && [...D.querySelectorAll('.main .at-row .at-fact')].some(c => /ago/.test(c.textContent)));
+  await sleep(500);
+  await shoot('agents-used', ['.main-head', '.kind-search', '.kind-results'], { width: 1280, maxHeight: 496 });
+}
+
+async function marketplacesShot() {
+  // A marketplace on disk beside the fixture's hosted one, with one plugin installed behind its latest version.
+  const claude = s.fixture.claude;
+  const dir = path.join(s.root, 'local-market');
+  fs.mkdirSync(path.join(dir, '.claude-plugin'), { recursive: true });
+  fs.writeFileSync(path.join(dir, '.claude-plugin', 'marketplace.json'), JSON.stringify({ name: 'local-market', plugins: [{ name: 'docs-kit', source: './docs-kit', version: '0.3.0' }] }));
+  const edit = (rel, change) => {
+    const file = path.join(claude, 'plugins', rel);
+    const j = JSON.parse(fs.readFileSync(file, 'utf8'));
+    change(j);
+    fs.writeFileSync(file, JSON.stringify(j, null, 2));
+  };
+  edit('known_marketplaces.json', j => (j['local-market'] = { source: { source: 'directory', path: dir }, installLocation: dir }));
+  edit('installed_plugins.json', j => (j.plugins['docs-kit@local-market'] = [{ scope: 'user', installPath: path.join(dir, 'docs-kit'), version: '0.2.0' }]));
+  await home();
+  await s.mouse('.sidebar-head [aria-label="Refresh"]', '');
+  await s.mouse('.sidebar-head [aria-label="Marketplaces"]', '');
+  await s.waitFor(D => D.querySelector('.main-head h1')?.textContent.trim() === 'Marketplaces' && /docs-kit/.test(D.querySelector('.main-body')?.textContent || ''));
+  await sleep(500);
+  await shoot('marketplace-health', ['.main-head', '.main-body'], { width: 1280, maxHeight: 472 });
+}
+
+async function mapDeniedShot() {
+  await home();
+  await s.mouse('.overview-tabs .view-tab', 'Last sessions');
+  await sleep(3000);
+  const label = await s.ev((D, phrase) => {
+    const rows = [...D.querySelectorAll('.main [role=row]')].filter(e => e.getClientRects().length && e.querySelector('.at-label'));
+    const row = rows.find(r => r.textContent.includes(phrase));
+    return row ? row.querySelector('.at-label').textContent.slice(0, 40) : null;
+  }, process.env.SHOTS_SESSION || 'Add the checkout endpoint');
+  if (!label) return console.log('skip map-denied: the checkout session is not listed');
+  await s.mouse('.main [role=row]', label);
+  await s.waitFor(D => D.querySelector('.cost-card') && D.querySelector('.kpis'));
+  // The session's own events (a mod's log) are read after the page opens: read the session again so they are in.
+  await sleep(4000);
+  await s.mouse('.main-head .cmd-bar button', 'Reload');
+  await s.waitFor(D => D.querySelector('.cost-card') && D.querySelector('.kpis'));
+  await s.mouse('.view-tabs .view-tab', 'Delegation map');
+  await s.waitFor(D => D.querySelector('.dg-modes [data-mode="timeline"]'));
+  await s.ev(D => D.querySelector('.dg-modes [data-mode="timeline"]').click());
+  await s.waitFor(D => D.querySelector('[data-toggle="mods"]'));
+  if (!(await s.ev(D => D.querySelector('[data-toggle="mods"]').getAttribute('aria-pressed') === 'true'))) await s.ev(D => D.querySelector('[data-toggle="mods"]').click());
+  await s.waitFor(D => D.querySelector('.dg-stop')).catch(async e => {
+    throw new Error(`${e.message} :: marks=${await s.ev(D => [...D.querySelectorAll('.dg-mark, .dg-chip')].map(m => m.className).join('|'))} mods=${await s.ev(D => D.querySelector('[data-toggle="mods"]')?.outerHTML.slice(0, 160))}`);
+  });
+  const prepare = async () => {
+    await s.ev(D => D.querySelector('.dg-bar').scrollIntoView({ block: 'start' }));
+    await sleep(500);
+    await s.ev(D => D.querySelector('.dg-stop').focus());
+    await s.waitFor(D => D.querySelector('.hc'));
+    await sleep(500);
+  };
+  await shoot('feature-map-denied', ['.main', '.hc'], { width: 1280, maxHeight: 900, prepare });
+}
+
+// A made-up MCP server over HTTP: it answers like a real one once a Bearer token is sent, and says 401 with the OAuth discovery
+// documents otherwise, so its page shows the OAuth and Key rows of the AUTH group, the Tools table and the Prompts and Skills tabs.
+async function mcpFixture(requireToken) {
+  let base = '';
+  const methods = {
+    initialize: () => ({ protocolVersion: '2025-06-18', capabilities: { tools: {}, prompts: {}, extensions: { 'io.modelcontextprotocol/skills': {} } }, serverInfo: { name: 'billing-mcp', version: '1.0.0' } }),
+    'tools/list': () => ({ tools: [['book_invoice', 'Books an invoice and returns its number.'], ['list_inbox', 'Lists the documents waiting in the inbox.'], ['match_payment', 'Matches a bank payment to an open invoice.'], ['close_month', 'Closes the month and writes the summary.'], ['export_report', 'Exports a report as a PDF.']].map(([name, description]) => ({ name, description })) }),
+    'prompts/list': () => ({ prompts: [{ name: 'monthly-close', description: 'Walk through the month end.', arguments: [{ name: 'month', required: true }, { name: 'currency' }] }] }),
+    'skills/list': () => ({ skills: [{ uri: 'skill://book-inbox-invoices/SKILL.md', frontmatter: { name: 'book-inbox-invoices', description: 'Books the invoices of the inbox.' }, resources: [] }] }),
+  };
+  const server = http.createServer((q, r) => {
+    const send = (code, body, headers = {}) => {
+      r.writeHead(code, { 'content-type': 'application/json', ...headers });
+      r.end(JSON.stringify(body));
+    };
+    if (q.url.startsWith('/.well-known/oauth-protected-resource')) return send(200, { resource: `${base}/mcp`, authorization_servers: [base], scopes_supported: ['mcp.access'] });
+    if (q.url.startsWith('/.well-known/oauth-authorization-server')) return send(200, { authorization_endpoint: `${base}/oauth/authorize`, token_endpoint: `${base}/oauth/token`, registration_endpoint: `${base}/oauth/register` });
+    let body = '';
+    q.on('data', c => (body += c));
+    q.on('end', () => {
+      if (requireToken || !/^Bearer /.test(q.headers.authorization || '')) return send(401, { error: 'unauthorized' }, { 'www-authenticate': `Bearer resource_metadata="${base}/.well-known/oauth-protected-resource"` });
+      const msg = JSON.parse(body || '{}');
+      if (msg.id === undefined) return r.writeHead(202).end();
+      send(200, { jsonrpc: '2.0', id: msg.id, result: (methods[msg.method] || (() => ({})))(msg.params) });
+    });
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  base = `http://127.0.0.1:${server.address().port}`;
+  return { server, url: `${base}/mcp` };
+}
+
+async function mcpShots() {
+  const signedIn = await mcpFixture(false);
+  const signedOut = await mcpFixture(true);
+  const file = path.join(s.fixture.home, '.claude.json');
+  const before = fs.readFileSync(file, 'utf8');
+  try {
+    const j = JSON.parse(before);
+    j.mcpServers['billing-mcp'] = { type: 'http', url: signedIn.url, headers: { 'X-Api-Key': '${BILLING_API_KEY}' } };
+    j.mcpServers['reports-mcp'] = { type: 'http', url: signedOut.url };
+    fs.writeFileSync(file, JSON.stringify(j));
+    fs.writeFileSync(path.join(s.fixture.claude, '.credentials.json'), JSON.stringify({ mcpOAuth: { billing: { serverName: 'billing-mcp', serverUrl: signedIn.url, accessToken: 'fixture-token' } } }));
+    await s.mouse('.sidebar-head [aria-label="Refresh"]', '');
+    await openType('MCP Servers');
+    await s.mouse('.main [role=row]', 'reports-mcp');
+    await s.waitFor(D => [...D.querySelectorAll('.main .dv-fact .k')].some(k => k.textContent.trim() === 'OAuth'));
+    await sleep(500);
+    await shoot('mcp-sign-in', ['.main-head', '.main-body'], { width: 1280, maxHeight: 424 });
+    await openType('MCP Servers');
+    await s.mouse('.main [role=row]', 'billing-mcp');
+    await s.waitFor(D => [...D.querySelectorAll('.main .view-tab')].some(t => /^Skills/.test(t.textContent.trim())) && [...D.querySelectorAll('.main .dv-fact .k')].some(k => k.textContent.trim() === 'Key'));
+    await s.mouse('.main .view-tab', 'Tools');
+    await s.waitFor(D => /book_invoice/.test(D.querySelector('.main .dv-panel')?.textContent || ''));
+    await sleep(500);
+    await shoot('mcp-server-tools', ['.main-head', '.main-body'], { width: 1280, maxHeight: 580 });
+    await s.mouse('.main .view-tab', 'Skills');
+    await s.waitFor(D => /book-inbox-invoices/.test(D.querySelector('.main .dv-panel')?.textContent || ''));
+    await sleep(500);
+    await shoot('mcp-server-auth', ['.main-head', '.main-body'], { width: 1280, maxHeight: 460 });
+  } finally {
+    fs.writeFileSync(file, before);
+    signedIn.server.close();
+    signedOut.server.close();
+  }
+}
+
+// The desktop app's data is the synthetic test/fixtures/cowork-desktop, Downloads a scratch folder and the sessions API a loopback server.
+const handoverSetup = async () => {
+  const PORT = Number(process.env.CHATS_API_PORT || 9646);
+  const server = http.createServer((req, res) => {
+    res.setHeader('content-type', 'application/json');
+    res.end(JSON.stringify({ data: [{ id: 'cse_fixture1', title: 'Fixture cloud session', status: 'idle', user_message_count: 7, updated_at: new Date(Date.now() - 36e5).toISOString() }] }));
+  });
+  await new Promise(r => server.listen(PORT, '127.0.0.1', r));
+  process.env.CLAUDE_HARNESS_SESSIONS_URL = `http://127.0.0.1:${PORT}/v1/code/sessions`;
+  const data = path.join(s.root, 'cowork-desktop-data');
+  fs.rmSync(data, { recursive: true, force: true });
+  fs.cpSync(path.join(repoRoot, 'test', 'fixtures', 'cowork-desktop'), data, { recursive: true });
+  process.env.CLAUDE_HARNESS_LOCALAPPDATA = data;
+  const downloads = path.join(s.root, 'downloads');
+  fs.rmSync(downloads, { recursive: true, force: true });
+  fs.mkdirSync(downloads, { recursive: true });
+  fs.writeFileSync(path.join(downloads, 'fixture-notes.md'), '# Fixture notes\n');
+  process.env.CLAUDE_HARNESS_DOWNLOADS = downloads;
+  return server;
+};
+
+async function handoverShot() {
+  fs.writeFileSync(path.join(s.fixture.claude, '.credentials.json'), JSON.stringify({ claudeAiOauth: { accessToken: 'synthetic-token', expiresAt: Date.now() + 3600_000 } }));
+  await home();
+  await s.mouse('.hunt-cta button', 'Cowork Handover');
+  await s.waitFor(D => /Fixture research chat/.test(D.querySelector('.hv-inbox')?.innerText || ''));
+  await s.mouse('.main .cmd-bar button', 'Reload');
+  await s.waitFor(D => /Fixture cloud session/.test(D.querySelector('.hv-inbox')?.innerText || ''));
+  await s.mouse('.hv-group .at-row', 'Fixture research chat');
+  await s.waitFor(D => D.querySelector('.hv-source-title')?.textContent === 'Fixture research chat');
+  await s.ev(D => {
+    D.defaultView.postMessage({ type: 'handoverSeed', seed: { title: 'Fixture research chat', source: 'chat', snapshot: 'You: Please research the fixture topic.', files: [{ name: 'outputs/report.md', file: 'x', include: true, missing: false }, { name: 'outputs/old-chart.png', file: 'gone', include: true, missing: true }, { name: 'uploads/fixture-brief.txt', file: 'y', include: false, missing: false }] } }, '*');
+  });
+  await s.waitFor(D => D.querySelector('.hv-file.missing'));
+  const set = (sel, value) => s.ev((D, sel, value) => { const i = D.querySelector(sel); i.value = value; i.dispatchEvent(new Event('input', { bubbles: true })); }, sel, value);
+  await set('.hv-task', 'Finish the fixture report.');
+  await s.ev(D => {
+    for (const [k, v] of [['Rules the chat set', 'Every draft image is used'], ['What exists', 'report.md'], ['Still to write', 'The summary']]) {
+      const f = [...D.querySelectorAll('.hv-field')].find(x => x.querySelector('.hv-label')?.textContent === k);
+      f.querySelector('textarea').value = v;
+      f.querySelector('textarea').dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    D.querySelector('.hv-state').open = true;
+  });
+  await sleep(500);
+  await shoot('cowork-handover', ['.main'], { width: 1142, height: 811, maxHeight: 811 });
+}
+
+let handoverServer;
 try {
+  if (want('handover')) handoverServer = await handoverSetup();
   await s.start();
   await s.openPanel();
   await s.waitFor(D => D.querySelector('.overview-tabs'));
@@ -260,6 +396,11 @@ try {
   if (bg !== '#282a36') throw new Error(`The window is not in Dracula Theme Soft (editor background ${bg || 'unset'})`);
   if (want('session')) await sessionShots();
   if (want('editor')) await editorShot();
+  if (want('agents-used')) await agentsUsedShot();
+  if (want('marketplaces')) await marketplacesShot();
+  if (want('map-denied')) await mapDeniedShot();
+  if (want('mcp')) await mcpShots();
+  if (want('handover')) await handoverShot();
   if (want('plugin-hunter')) await hunterShot('Plugin Hunter', 'plugin-hunter', 'hunt', PLUGIN, '.hunt-split .hunt-card', { width: 906, height: 712 });
   if (want('automation-hunter')) await hunterShot('Automation Hunter', 'browser-automation-hunter', 'browserHunt', BROWSER, '.bh-page .hunt-card .bh-step', { width: 1342, height: 811 });
 } catch (e) {
@@ -267,4 +408,5 @@ try {
   process.exitCode = 1;
 } finally {
   s.stop();
+  handoverServer?.close();
 }

@@ -15,7 +15,10 @@ The MCP Servers section lists the servers in the global harness and in each repo
 | [Where the servers come from](#where-the-servers-come-from) | The five sources and the list they appear in |
 | [Group and sort the list](#group-and-sort-the-list) | Group by where a server lives or by source, sort by name or status |
 | [Server details](#server-details) | The facts and config shown for a server |
-| [Tools](#tools) | Tool names read from the server, the messages shown when a server does not answer, and sign-in |
+| [Tools](#tools) | The Tools tab, the messages shown when a server does not answer, and tools read from session records |
+| [Prompts and skills](#prompts-and-skills) | The Prompts and Skills tabs of a server that offers them |
+| [Elicitation](#elicitation) | Whether the server asks you for input during a call |
+| [Authentication](#authentication) | The AUTH group: OAuth sign-in, keys, Retry and claude.ai connectors |
 | [Delete a server](#delete-a-server) | Remove a server's entry from its config file |
 | [Add a server](#add-a-server) | The plus button and the command |
 | [Copy as a command](#copy-as-a-command) | The `claude mcp add` line for a server |
@@ -54,16 +57,48 @@ The MCP Servers page is a table with the columns Name, Description, Source (`glo
 
 Click a server to open its detail view. It shows:
 
-- Its source, its plugin when it comes from one, its name in Claude, its address and its status.
+- Its source, its plugin when it comes from one, its name in Claude, its address and its status. The status is a fact of the info card, with the full text from `claude mcp list` in its hover card.
 - The plugin's description, for plugin servers.
+- An **Elicitation** row. See [Elicitation](#elicitation).
 - The switch for the server. See [MCP switches](mcp-toggles.md).
-- A **Config** excerpt of the server's entry, for servers defined in a config file.
+- An **AUTH** group. See [Authentication](#authentication).
+- A **Config** card with the server's entry, for servers defined in a config file. Its head holds **Open in editor**, **Copy command** and **Sync to other copies...**.
+
+The command bar under the title holds the page's commands. **Delete** sits on the path line, with the other commands that act on the file.
 
 ## Tools
 
-The detail view asks the server for its tools and lists their names under **Tools**, with the count. The **Config** block stays below the list. The **Tool list** tile reads, for example, `1,240 tokens every session, 18 calls`: the tokens that the tool names and descriptions add to every session, and how often the server's tools were called in your recorded sessions. Each tool card has a calls chip, such as `4 calls`, or `no calls` when the tool was never called. The counts come from the usage index that the first open of a Used in tab builds; see [Used in](sessions.md#used-in). Until then the tile shows only the tokens. The panel asks each server once per panel session. **Retry** asks again.
+The **Tools** tab asks the server for its tools and lists them as a table: the name, the description and the calls. The tab carries the tool count. The **Tool list** tile reads, for example, `1,240 tokens every session, 18 calls`: the tokens that the tool names and descriptions add to every session, and how often the server's tools were called in your recorded sessions. The calls column shows `no calls` for a tool that was never called. The counts come from the usage index that the first open of a Used in tab builds; see [Used in](sessions.md#used-in). Until then the tile shows only the tokens. The panel asks each server once per panel session. **Retry** in the AUTH head asks again.
 
 ![Stdio server page with the tool names and the Config block below](images/mcp-server-tools.png)
+
+### Tools without a connection
+
+A claude.ai connector, or a server the panel cannot reach (a key that is not set here, a server that is down), cannot list its tools to the panel. Claude Harness then reads the list from Claude Code's own session records: the newest transcripts that name the server's `mcp__<server>__<tool>` tools. The table is followed by the line **From your session of** and the date, so you can tell it is not a live answer.
+
+## Prompts and skills
+
+A server that declares prompts, or the MCP Skills extension, gets one more tab for each. A server that declares neither is never asked, and has no such tab.
+
+- **Prompts** lists what `prompts/list` returns: the name, the description and the arguments, with `(required)` after a required one.
+- **Skills** lists what `skills/list` returns, in the table of the Skills page. A row opens the skill as a read-only page with the **Overview**, **Content** and **Issues** tabs: its instructions are fetched from the server and its resources are listed under Content. The source chip names the server, and **Back** returns to the server's page. Nothing on the page can edit, rename or delete the skill.
+
+## Elicitation
+
+The **Elicitation** row says whether the server asks you for input during a call. A server declares nothing about it, and Claude Code's session records hold no trace of it, so the row reads **Supported** only when the server's own source lies beside its config file and calls the SDK's elicitation method. The hover card names the file and the line. Otherwise the row reads **Unknown**, never a guess: a listing cannot show it, because the client declares the capability and the server sends the request during a call.
+
+## Authentication
+
+The **AUTH** group of the info card shows how the server signs in, one row per method that applies, with its action beside it. A key's value and a token are never shown.
+
+![A server page with the OAuth and Key rows of the AUTH group, and its Skills tab](images/mcp-server-auth.png)
+
+| Row | What it does |
+| --- | --- |
+| OAuth | Comes first when the server offers it. It shows the host and whether you are signed in, with **Sign in** or **Sign out**. **Sign in** runs MCP's OAuth 2.1 flow in your browser (discovery, dynamic client registration, PKCE and a loopback callback). **Sign out** removes the sign-in. The client id and the tokens are kept in VS Code's secret storage. |
+| Key | Lists the `${VAR}` names the config references and whether each is set. **Use a key** asks for the missing values in a masked card and stores each as a Windows user variable. A Claude Code session that was started earlier does not see it: restart that session. |
+
+**Retry** sits in the head of the group when the server did not answer, and asks for its tools again. It reads **Retrying...** and stays disabled until the answer comes. A server that is switched off has no Sign in and no Retry: switch it on first. A claude.ai connector reads **Managed by claude.ai**, with **Manage on claude.ai** to open its settings.
 
 ### Local commands
 
@@ -93,22 +128,13 @@ When the config sets no `Authorization` header, the panel sends the sign-in toke
 | It exited with code N before listing its tools. | The local command stopped early. The last lines of its error output follow the message. |
 | Its config names neither a URL nor a command. | The entry has no address and no command |
 
-Every error message comes with a **Retry** button.
-
-### Sign in
-
-The Status of a server is one fact in the info card of its page: an icon, a word such as `Connected` or `Failed`, and the server's own message, with the full text from `claude mcp list` in the hover card. When a server answers that it needs sign-in, the line reads **Needs sign-in**, with **Sign in** and **Retry** at its right end. Any other error shows the same line in red with **Retry** only. A server that is switched off shows a notice instead, and no sign-in: switch it on first.
-
-| Button | What it does |
-| --- | --- |
-| Sign in | For a claude.ai connector, opens the connectors page on claude.ai in your browser. For any other server, opens a VS Code terminal in the repo folder or your home folder and runs `claude "/mcp"`. Pick the server there and sign in. |
-| Retry | Asks the server for its tools again. The button reads **Retrying...** and stays disabled until the answer comes, and the box then starts with **Checked again:** so you can tell the check ran. |
+Every error message comes with a **Retry** button in the head of the AUTH group. When a server answers that it needs sign-in, the OAuth row reads **sign-in needed** with **Sign in**; see [Authentication](#authentication).
 
 ![Server showing Needs sign-in. with the Sign in and Retry buttons](images/mcp-sign-in.png)
 
 ## Delete a server
 
-The command bar of the server page has a **Delete** button for a server that has an entry in a config file: `.mcp.json` in a repo, or `~/.claude.json` for your own config and for a repo's entry there. Claude Harness asks you to confirm with a card under the button (a VS Code dialog when you start it from the sidebar tree), then removes that entry from the file. Removing the entry can reformat the entries next to it in that file.
+The path line of the server page has a **Delete** button for a server that has an entry in a config file: `.mcp.json` in a repo, or `~/.claude.json` for your own config and for a repo's entry there. Claude Harness asks you to confirm with a card under the button (a VS Code dialog when you start it from the sidebar tree), then removes that entry from the file. Removing the entry can reformat the entries next to it in that file.
 
 claude.ai connectors and plugin servers have no entry in a file, so they have no trash button.
 
@@ -118,13 +144,13 @@ Click the plus button on the **MCP Servers** header, or run **Claude Harness: Ad
 
 ## Copy as a command
 
-The **Copy command** button in the server page command bar copies a `claude mcp add` line for the server to the clipboard. See [Commands](commands.md#copy-as-claude-mcp-add-command).
+The **Copy command** button in the head of the Config card copies a `claude mcp add` line for the server to the clipboard. See [Commands](commands.md#copy-as-claude-mcp-add-command).
 
 ## Share and sync
 
 **Share...** in the right-click menu of a server that has an entry in a file saves it as a `.json` file in your Downloads folder, and **Import MCP Server...** merges such a file into the settings of the scope you pick. See [Share and Import](commands.md#share-and-import).
 
-When the same server name is configured differently in several files, **Sync to Other Copies...** in its right-click menu and on its page asks which configuration to keep, then replaces the entry in each other file after a backup. When all copies are the same it says there is nothing to sync.
+When the same server name is configured differently in several files, **Sync to Other Copies...** in its right-click menu and in the head of its Config card asks which configuration to keep, then replaces the entry in each other file after a backup. When all copies are the same it says there is nothing to sync.
 
 ## Add a connector
 
