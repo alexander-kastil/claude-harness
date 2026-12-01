@@ -182,6 +182,12 @@ test('an undocumented variable is added by name, and a bad name is refused', T, 
   await addVar('MY_TOOL_FLAG', 'on');
   await until(() => readJson().env?.MY_TOOL_FLAG === 'on', 'the variable is written');
   await s.waitFor((D, sel) => /not documented/.test(D.querySelector(sel)?.innerText || ''), row('MY_TOOL_FLAG'));
+  // A launch-only variable the host refuses: the error shows in the Add row, which keeps what was typed.
+  const kept = fs.readFileSync(file, 'utf8');
+  await addVar('CLAUDE_CODE_DISABLE_DANGEROUS_RM_TIMEOUT', '1');
+  await s.waitFor(D => !!D.querySelector('.env-vars-page .env-add .sf-error')?.textContent);
+  assert.equal(await s.ev(D => D.querySelector('.env-vars-page [data-env-key="+name"]').value), 'CLAUDE_CODE_DISABLE_DANGEROUS_RM_TIMEOUT');
+  assert.equal(fs.readFileSync(file, 'utf8'), kept);
   // One Documentation button in the page head, none per variable; pressing it would open the real browser.
   assert.equal(await s.ev(D => D.querySelectorAll('.env-vars-page .main-head .icon-btn[aria-label^="Documentation"]').length), 1);
   assert.equal(await s.ev(D => D.querySelectorAll('.env-vars-page .sf-row .icon-btn[aria-label^="Documentation"]').length), 0);

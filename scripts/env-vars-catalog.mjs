@@ -29,7 +29,7 @@ if (start < 0) {
   console.error(`${source}: no "## Variables" section; the catalog was not changed.`);
   process.exit(1);
 }
-const end = lines.findIndex((l, i) => i > start && /^## /.test(l));
+const end = lines.findIndex((l, i) => i > start && l.startsWith('## '));
 const text = s =>
   s
     .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
@@ -42,7 +42,7 @@ const seen = new Set();
 const catalog = [];
 let automatic = 0;
 for (const line of lines.slice(start, end < 0 ? undefined : end)) {
-  const m = /^\| `([A-Za-z_][A-Za-z0-9_]*)` \| (.*) \|\s*$/.exec(line);
+  const m = /^\| `([A-Za-z_]\w*)` \| (.*) \|\s*$/.exec(line);
   if (!m) continue;
   const [, name, rawPurpose] = m;
   const purpose = text(rawPurpose);

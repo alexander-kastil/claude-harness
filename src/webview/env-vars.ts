@@ -14,20 +14,40 @@ const MASK = '••••••••';
 
 export const askEnvVars = () => vscode.postMessage({ type: 'envVarsRead' });
 
+// Set by a write of this page, so its answer redraws even when the masked data reads the same.
+let wrote = false;
+
 const write = (name: string, value: string) => {
+  wrote = true;
   ui().inputError = undefined;
+  // A value shown in clear before the change is stale once written; the row shows the mask until asked again.
+  delete ui().revealed[name];
   vscode.postMessage({ type: 'envVarsWrite', name, value });
 };
 const remove = (name: string) => {
+  wrote = true;
   ui().inputError = undefined;
+  ui().pendingAdd = undefined;
   delete ui().revealed[name];
   vscode.postMessage({ type: 'envVarsWrite', name, remove: true });
 };
 
 /** The host's answers: the page's data, or one secret's values in clear. */
 export function onEnvVarsMessage(m: { type: 'envVarsData'; data: EnvVarsData } | { type: 'envVarsRevealed'; name: string; file?: string; env?: string }) {
-  if (m.type === 'envVarsData') state.envVarsData = m.data;
-  else ui().revealed[m.name] = { file: m.file, env: m.env };
+  if (m.type === 'envVarsData') {
+    const page = ui();
+    const pending = page.pendingAdd;
+    if (pending) {
+      // A variable added from the Add row: a refusal shows there and keeps what was typed; a success empties the row.
+      if (m.data.writeError?.name === pending.name) page.inputError = { name: '+', message: m.data.writeError.message };
+      else page.pendingAdd = undefined;
+    } else if (!wrote && JSON.stringify(m.data) === JSON.stringify(state.envVarsData)) {
+      // A background refresh that changed nothing: redrawing would drop what is being typed.
+      return;
+    }
+    wrote = false;
+    state.envVarsData = m.data;
+  } else ui().revealed[m.name] = { file: m.file, env: m.env };
   if (state.page === 'env-vars' && !state.detail) renderMain();
 }
 
@@ -88,15 +108,17 @@ function rowNode(r: EnvVarRow): HTMLElement {
     r.file === undefined ? null : iconBtn('discard', `Remove\nTakes ${r.name} out of the env block of settings.json.`, () => remove(r.name), undefined)
   );
   const field = valueField(r);
+  const inFile = r.file !== undefined;
+  const fileNote = inFile ? el('span', { className: 'sf-muted' }, 'settings.json') : null;
+  const envNote = inFile ? 'VS Code environment, replaced by settings.json' : 'VS Code environment';
+  const fromEnv = envShown === undefined ? null : el('div', { className: 'sf-control env-from' }, el('code', { className: 'permissions-rule', 'data-env-value': r.name }, envShown), el('span', { className: 'sf-muted' }, envNote));
   return el(
     'div',
-    { className: `sf-row${r.file === undefined ? '' : ' set'}`, 'data-env': r.name },
+    { className: `sf-row${inFile ? ' set' : ''}`, 'data-env': r.name },
     head,
     r.purpose ? el('div', { className: 'sf-desc' }, r.purpose) : null,
-    field ? el('div', { className: 'sf-control' }, field, r.file === undefined ? null : el('span', { className: 'sf-muted' }, 'settings.json')) : null,
-    envShown === undefined
-      ? null
-      : el('div', { className: 'sf-control env-from' }, el('code', { className: 'permissions-rule', 'data-env-value': r.name }, envShown), el('span', { className: 'sf-muted' }, r.file === undefined ? 'VS Code environment' : 'VS Code environment, replaced by settings.json')),
+    field ? el('div', { className: 'sf-control' }, field, fileNote) : null,
+    fromEnv,
     error ? el('div', { className: 'sf-error', role: 'alert' }, error) : null
   );
 }
@@ -131,7 +153,13 @@ function addRow(): HTMLElement {
       return;
     }
     write(n, value.value);
+    ui().pendingAdd = { name: n, value: value.value };
   };
+  const pending = ui().pendingAdd;
+  if (pending) {
+    name.value = pending.name;
+    value.value = pending.value;
+  }
   onEnter(name, add);
   onEnter(value, add);
   const error = ui().inputError?.name === '+' ? ui().inputError?.message : undefined;
@@ -191,7 +219,7 @@ export function renderEnvVars(): HTMLElement {
   sectionsHost.replaceChildren(...sections(data));
   const card = el('section', { className: 'dv-card sf-card' }, el('div', { className: 'sf-bar' }, el('div', { className: 'overview-search sf-search' }, search), only), sectionsHost) as HTMLElement;
   card.addEventListener('focusin', (e: FocusEvent) => {
-    const key = (e.target as HTMLElement | null)?.closest('[data-env-key]')?.getAttribute('data-env-key');
+    const key = (e.target as HTMLElement | null)?.closest<HTMLElement>('[data-env-key]')?.dataset.envKey;
     if (key) page.focus = key;
   });
   // A refresh redraws the page: the field that had focus gets it back.

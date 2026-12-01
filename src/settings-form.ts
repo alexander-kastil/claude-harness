@@ -296,7 +296,14 @@ export function applySettingChange(text: string, jsonPath: string[], value: unkn
   const parsed = parseSettings(source);
   if ('error' in parsed) throw new Error('The settings file is not a valid JSON object.');
   const eol = /\r\n/.test(source) ? '\r\n' : '\n';
-  return applyEdits(source, modify(source, jsonPath, value, { formattingOptions: { insertSpaces: true, tabSize: 2, eol } }));
+  const next = applyEdits(source, modify(source, jsonPath, value, { formattingOptions: { insertSpaces: true, tabSize: 2, eol } }));
+  // Removing the last child of a group removes the group too, so it reads as not set instead of an empty object.
+  if (value === undefined && jsonPath.length > 1) {
+    const after = parseSettings(next);
+    const parent = 'error' in after ? undefined : jsonPath.slice(0, -1).reduce<unknown>((n, k) => (n && typeof n === 'object' ? (n as Record<string, unknown>)[k] : undefined), after.json);
+    if (parent && typeof parent === 'object' && !Array.isArray(parent) && !Object.keys(parent).length) return applySettingChange(next, jsonPath.slice(0, -1), undefined);
+  }
+  return next;
 }
 
 /**

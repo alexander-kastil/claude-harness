@@ -85,7 +85,7 @@ export interface State {
   // env vars
   /** The Environment variables page: what the host read, and the search, the Only set filter, the secrets shown in clear and a refused value. */
   envVarsData?: EnvVarsData;
-  envVarsPage?: { query: string; definedOnly: boolean; revealed: Record<string, { file?: string; env?: string }>; inputError?: { name: string; message: string }; focus?: string };
+  envVarsPage?: { query: string; definedOnly: boolean; revealed: Record<string, { file?: string; env?: string }>; inputError?: { name: string; message: string }; focus?: string; pendingAdd?: { name: string; value: string } };
   // permissions
   /** The Permissions page: the rules the host read, the tools that asked in the period, and what the page shows. */
   permissionsData?: PermissionsData;

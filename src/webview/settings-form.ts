@@ -111,7 +111,9 @@ function listControl(row: SettingsFormRow): HTMLElement {
 }
 
 function enumControl(row: SettingsFormRow): HTMLElement {
-  const options = row.options ?? [];
+  const options = [...(row.options ?? [])];
+  // A value the schema does not list still shows as the current one, instead of reading as Not set.
+  if (row.defined && typeof row.value === 'string' && !options.includes(row.value)) options.push(row.value);
   if (options.length <= 6)
     return el(
       'div',
@@ -285,7 +287,7 @@ export function settingsFormBody(d: Detail & { form: SettingsForm }): HTMLElemen
   host = sectionsHost;
   const card = el('section', { className: 'dv-card sf-card' }, bar, f.error ? el('div', { className: 'sf-muted sf-empty' }, `${f.error} Fix it in the JSON tab.`) : sectionsHost) as HTMLElement;
   card.addEventListener('focusin', (e: FocusEvent) => {
-    const key = (e.target as HTMLElement | null)?.closest('[data-sf-key]')?.getAttribute('data-sf-key');
+    const key = (e.target as HTMLElement | null)?.closest<HTMLElement>('[data-sf-key]')?.dataset.sfKey;
     if (key) s.focus = key;
   });
   if (!f.error) sectionsHost.replaceChildren(...sections());

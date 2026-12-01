@@ -195,6 +195,7 @@ test('a child changes alone, undefined removes, an empty text is {}, a non-objec
   assert.deepEqual(next.attribution, { commit: 'c', pr: 'b' });
   assert.deepEqual(JSON.parse(applySettingChange('{ "verbose": true, "model": "x" }', ['verbose'], undefined)), { model: 'x' });
   assert.deepEqual(JSON.parse(applySettingChange('', ['verbose'], true)), { verbose: true });
+  assert.deepEqual(JSON.parse(applySettingChange('{ "attribution": { "commit": "a" }, "model": "x" }', ['attribution', 'commit'], undefined)), { model: 'x' }, 'the last child takes its group with it');
   assert.throws(() => applySettingChange('[1]', ['verbose'], true));
   assert.throws(() => applySettingChange('{ "a": ', ['verbose'], true));
 });
