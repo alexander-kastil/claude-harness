@@ -15,7 +15,11 @@ export const el = (tag, attrs, ...children) => {
   return node;
 };
 
-export const icon = name => el('span', { className: `codicon codicon-${name}` });
+// A dollar bill in the codicon style (no codicon has one): an outlined note with a round centre and a dot at each end, following currentColor.
+const dollarBill = () =>
+  svg('svg', { class: 'codicon bill-icon', width: 16, height: 16, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.2, 'aria-hidden': 'true' }, svg('rect', { x: 1.5, y: 3.5, width: 13, height: 9, rx: 1.2 }), svg('circle', { cx: 8, cy: 8, r: 2.2 }), svg('circle', { cx: 4, cy: 8, r: 0.5, fill: 'currentColor', stroke: 'none' }), svg('circle', { cx: 12, cy: 8, r: 0.5, fill: 'currentColor', stroke: 'none' }));
+
+export const icon = name => (name === 'dollar-bill' ? dollarBill() : el('span', { className: `codicon codicon-${name}` }));
 
 // The one glyph for Cowork wherever the panel names it: the nav region, scope and source tags, the Cowork pages.
 export const COWORK_GLYPH = 'briefcase';
@@ -58,6 +62,25 @@ export const aiGroup = (cls, ...items) => {
     ? el('span', { className: `ai-group${cls ? ` ${cls}` : ''}`, role: 'group', 'aria-label': 'Claude' }, el('span', { className: 'ai-mark', title: 'Claude\nEach action in this box starts Claude and counts against your Claude plan.' }, claudeMark()), live)
     : null;
 };
+
+// A command in the header bar's markup (`.view-tab.dg-mode`, the same chip as every tab): the glyph (a codicon name or the Claude
+// mark), the label, and the hover card from `title`. `on` marks the choice a toggle stands at.
+export const cmd = (glyph, label, tip, onclick, { on, disabled, cls } = {}) =>
+  el(
+    'button',
+    { type: 'button', className: `view-tab dg-mode${on ? ' active' : ''}${cls ? ` ${cls}` : ''}`, title: tip, 'aria-label': label, 'aria-pressed': on === undefined ? undefined : String(on), disabled, onclick },
+    glyphOf(glyph),
+    el('span', {}, label)
+  );
+
+// One box of commands; a box without a command is not drawn.
+export const cmdBox = (label, cls, ...items) => {
+  const live = items.flat().filter(Boolean);
+  return live.length ? el('div', { className: `dg-modes${cls ? ` ${cls}` : ''}`, role: 'group', 'aria-label': label }, live) : null;
+};
+
+// The header command bar of every page: non-AI boxes on the left, the AI group at the right end.
+export const cmdBar = (...boxes) => el('div', { className: 'cmd-bar' }, ...boxes);
 
 // A div that acts as a button: clickable, focusable, and opened with Enter or Space.
 export const pressable = fn => ({

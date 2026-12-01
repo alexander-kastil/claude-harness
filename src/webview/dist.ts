@@ -1,7 +1,7 @@
 // @ts-nocheck
 // Skills from a distributor (skills.sh, GitHub): the Origin cell, the line that reports what a command did, the Skills page's
 // buttons and the skill page's commands. The host does the downloading and the questions (src/dist-host.ts); this module shows what it found.
-import { command, pluginLabel, showPage, skillPluginOf, state } from './core';
+import { command, marketClass, pluginLabel, showPage, skillPluginOf, state } from './core';
 import { confirmAt } from './confirm';
 import { el, fmtAgo, icon } from './dom';
 import { hideHover } from './hover';
@@ -36,19 +36,20 @@ export const syncTip = a => {
     .join('\n');
 };
 
-// The Origin token, one closed vocabulary for every kind: global, repo, linked, marketplace, distributor.
-export const originText = a => (a.source === 'plugin' || String(a.scope).startsWith('plugin:') ? 'marketplace' : a.link ? 'linked' : a.origin ? 'distributor' : a.scope === 'global' ? 'global' : 'repo');
+// The Origin token, one closed vocabulary for every kind: global, repo, linked, marketplace, internet.
+// A plugin's item is 'marketplace' (our marketplaces), 'commercial' (any other), or plain 'plugin' while the marketplace list loads.
+export const originText = a => (a.source === 'plugin' || String(a.scope).startsWith('plugin:') ? marketClass(a) || 'plugin' : a.link ? 'linked' : a.origin ? 'internet' : a.scope === 'global' ? 'global' : 'repo');
 
 export const originTip = a => {
   const token = originText(a);
-  const head = { marketplace: 'Marketplace', linked: 'Linked', distributor: 'Distributor', global: 'Global', repo: 'Repo' }[token];
+  const head = { marketplace: 'Marketplace', commercial: 'Commercial', plugin: 'Plugin', linked: 'Linked', internet: 'Internet', global: 'Global', repo: 'Repo' }[token];
   const plugin = String(a.scope).startsWith('plugin:') ? String(a.scope).slice('plugin:'.length) : '';
   const detail =
-    token === 'marketplace'
+    token === 'marketplace' || token === 'commercial' || token === 'plugin'
       ? `Shipped by the plugin ${plugin || pluginLabel(skillPluginOf(a))}`
       : token === 'linked'
         ? `Linked to ${a.link}`
-        : token === 'distributor'
+        : token === 'internet'
           ? `Connected to ${a.origin.source}\n${a.origin.path}${checkOf(a) && checkOf(a).at ? `\nLast check ${fmtAgo(checkOf(a).at)}` : '\nNot checked yet'}`
           : token === 'global'
             ? 'Authored in ~/.claude, no source'
@@ -137,7 +138,7 @@ export const distButtons = skills => {
     tracked.length
       ? el(
           'button',
-          { className: 'secondary', disabled: state.distRunning, title: `Check updates\nAsks GitHub whether the ${tracked.length} skills installed from a distributor changed. One request per repository, nothing is downloaded.`, onclick: () => (hideHover(), command('checkSkillUpdates')) },
+          { className: 'secondary', disabled: state.distRunning, title: `Check updates\nAsks GitHub whether the ${tracked.length} skills installed from the internet changed. One request per repository, nothing is downloaded.`, onclick: () => (hideHover(), command('checkSkillUpdates')) },
           icon(state.distRunning ? 'loading' : 'sync'),
           state.distRunning ? 'Checking...' : 'Check updates'
         )
@@ -166,7 +167,7 @@ export const distCommands = (a, cmd) => {
       ? confirmAt(cmd('arrow-circle-down', 'Update', lock ? `Update\nRuns npx skills update ${lock === 'global' ? '-g ' : '-p '}${a.name}${cli}. The skills CLI replaces the files and the lock.` : `Update\nReplace the files with the newer version from ${a.origin.source}${c.version ? `: ${a.version ? `v${a.version} to ` : ''}v${c.version}` : ''}. The old files are backed up.`, () => (hideHover(), command('updateSkill', { id: a.id }))), 'panel', 'update')
       : null,
     a.scope === 'global' && !a.origin
-      ? confirmAt(cmd('plug', 'Connect to source', `Connect to source\nName the skills.sh or GitHub address ${a.name} comes from. Its files are replaced by the distributor's, the current ones are backed up, and checks and updates work from then on.`, () => (hideHover(), command('connectSkillSource', { id: a.id }))), 'panel', 'link')
+      ? confirmAt(cmd('plug', 'Connect to source', `Connect to source\nName the skills.sh or GitHub address ${a.name} comes from. Its files are replaced by the ones from the internet, the current ones are backed up, and checks and updates work from then on.`, () => (hideHover(), command('connectSkillSource', { id: a.id }))), 'panel', 'link')
       : null,
     a.scope !== 'global' || (a.agents && !a.agents.claude)
       ? null

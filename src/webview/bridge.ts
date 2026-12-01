@@ -12,6 +12,8 @@ export interface Saved {
   skillView?: string;
   foldedGroups?: string[];
   repoSort?: string;
+  marketSort?: 'az' | 'za' | 'manual';
+  marketManual?: string[];
   /** The left nav is collapsed to the rail; expanded unless stored true. */
   navRail?: boolean;
   sessionView?: string;

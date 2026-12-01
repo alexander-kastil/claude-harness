@@ -189,6 +189,7 @@ onMessage(m => {
     const current = app.querySelector('.sidebar');
     if (current) keepScroll(() => current.replaceWith(renderSidebar()));
     if ((state.page === 'marketplaces' || state.page === 'market') && !state.detail) renderMain();
+    else if (state.page === 'kind' && !state.detail && state.kindPage && state.kindPage.refresh) state.kindPage.refresh();
   } else if (m.type === 'worktrees') {
     // worktrees
     state.worktrees = { ...state.worktrees, [m.scope]: m };

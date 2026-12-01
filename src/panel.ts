@@ -3,8 +3,14 @@ import * as os from 'os';
 import { openTerminal, claudeCommand } from './terminals';
 import { coworkShown, listLimits } from './settings';
 import * as vscode from 'vscode';
+import { parseMarkdown } from './harness';
 import { Asset, COWORK_ID, COWORK_URL_CAPABILITIES, COWORK_URL_CONNECTORS, COWORK_URL_PLUGINS, COWORK_URL_SKILLS, Field, KindInfo, ScopeView, coworkBlock, fromFields, globalScope, isPluginCopy, kindInfo, mcpToken, readMarkdown, readText, toFields, writeMarkdown, writeText } from './harness';
-import { McpInfo, StdioConfig, probeHttp, probeStdio } from './probe';
+import { McpInfo, StdioConfig, expand, probeHttp, probeStdio, readResource } from './probe';
+import { analyzeSkill } from './slim';
+import * as path from 'path';
+import { bearerFor, discover, isVarSet, oauthState, setUserVar, signIn as oauthSignIn, signOut as oauthSignOut, varRefs } from './mcp-auth';
+import { sessionToolsOf } from './mcp-session-tools';
+import { scanElicitation } from './mcp-elicitation';
 import type { CheckSummary } from './constitution';
 import type { ScaffoldForm } from './standard';
 import type { SessionSummary } from './sessions';
@@ -36,6 +42,7 @@ export interface PanelAnswer {
   choice: 'ok' | 'alt' | 'cancel';
   text?: string;
   picked?: string[];
+  values?: Record<string, string>;
 }
 
 /** The Browser Automation Hunter page's side of the host. */
@@ -174,6 +181,8 @@ export interface PanelHost {
   slimAsset?(id: string, answer: Answer, ask: (c: Confirm) => void): Promise<void>;
   /** Opens a terminal in the skill's repo with Claude asked to resolve one finding of the Size card; asks first like slimAsset. */
   resolveFinding?(id: string, finding: 'description' | 'house' | 'body', answer: Answer, ask: (c: Confirm) => void): Promise<void>;
+  /** Repair of a skill's reference files: asks its questions as cards in the panel, then opens one Claude in a terminal. */
+  repairReferences?(id: string): Promise<void>;
   /** The stored drawing of an element when it was made from its source as it is now (a skill's SKILL.md, a plugin's folder). */
   drawing?(id: string): string | undefined;
   /**
@@ -357,12 +366,25 @@ export class HarnessPanel {
     if (this.selected) this.post({ type: 'detail', detail: this.detail(this.selected), external: true });
   }
 
+  /** A skill an MCP server serves, by the id its page opens by: the asset the webview shows and its SKILL.md once fetched. */
+  private remoteSkills = new Map<string, { asset: Asset; server: Asset; text?: string; error?: string }>();
+
+  private findAny(id: string): Asset | undefined {
+    return this.remoteSkills.get(id)?.asset ?? this.host.find(id);
+  }
+
   select(id: string | undefined, saved?: boolean): void {
-    this.selected = id && this.host.find(id) ? id : undefined;
+    this.selected = id && this.findAny(id) ? id : undefined;
     this.post({ type: 'detail', detail: this.selected ? this.detail(this.selected) : undefined, saved });
   }
 
   private detail(id: string): Detail | undefined {
+    const remote = this.remoteSkills.get(id);
+    if (remote) {
+      if (remote.text === undefined && !remote.error) void this.fetchRemote(id);
+      const doc = parseMarkdown(remote.text ?? '');
+      return { asset: remote.asset, mode: 'markdown', fields: toFields(doc.data), knownFields: [], body: remote.error ? `The server did not return SKILL.md: ${remote.error}` : doc.body };
+    }
     const asset = this.host.find(id);
     if (!asset) return undefined;
     // A hook script has no entry in KINDS: reading `markdown` off nothing threw, no page came back, and its row opened nothing.
@@ -383,35 +405,182 @@ export class HarnessPanel {
 
   private probes = new Map<string, Promise<McpInfo>>();
 
-  private async probe(asset: Asset): Promise<void> {
-    // A claude.ai connector is signed in at claude.ai, never here: its own server would answer 401 to a probe. Its status is what `claude mcp list` says.
-    if (asset.source === 'claude.ai') return;
-    if (!this.probes.has(asset.id)) {
-      let config: { url?: string; headers?: Record<string, string> } & Partial<StdioConfig> = {};
-      if (asset.file) {
-        try {
-          config = JSON.parse(this.jsonExcerpt(asset));
-        } catch {
-          config = {};
-        }
-      } else if (/^https?:\/\//.test(asset.target ?? '')) config = { url: asset.target };
-      else if (asset.target) {
-        const [command, ...args] = asset.target.split(/\s+/);
-        config = { command, args };
+  /** Values the owner typed for keys, kept for this run only: the probe expands them, nothing persists them. */
+  private runEnv: Record<string, string> = {};
+
+  private configOf(asset: Asset): { url?: string; headers?: Record<string, string> } & Partial<StdioConfig> {
+    if (asset.file) {
+      try {
+        return JSON.parse(this.jsonExcerpt(asset));
+      } catch {
+        return {};
       }
-      const view = this.host.views().find(v => v.id === asset.scope);
-      const cwd = asset.scope !== 'global' && view?.path ? view.path : os.homedir();
-      this.probes.set(
-        asset.id,
-        config.url && /^https?:\/\//.test(config.url)
-          ? probeHttp(config.url, this.withToken(asset, config.url, config.headers ?? {}))
-          : config.command
-            ? probeStdio({ command: config.command, args: config.args, env: config.env }, cwd)
-            : Promise.resolve({ error: 'Its config names neither a URL nor a command.' })
-      );
     }
+    if (/^https?:\/\//.test(asset.target ?? '')) return { url: asset.target };
+    if (asset.target) {
+      const [command, ...args] = asset.target.split(/\s+/);
+      return { command, args };
+    }
+    return {};
+  }
+
+  private serverUrl(asset: Asset): string | undefined {
+    const url = this.configOf(asset).url;
+    return url && /^https?:\/\//.test(url) ? expand(url, { ...process.env, ...this.runEnv }) : undefined;
+  }
+
+  private reprobe(asset: Asset): void {
+    this.probes.delete(asset.id);
+    this.post({ type: 'mcpInfo', id: asset.id, info: undefined });
+    void this.probe(asset);
+  }
+
+  /** Elicitation is read from the server's own source when it lies beside a project's config file; nothing else is reliable, so the rest stays unknown. */
+  private elicitationOf(asset: Asset, info: McpInfo): void {
+    if (asset.source !== 'project' || !asset.file) return;
+    const hit = scanElicitation(path.dirname(asset.file));
+    if (hit) info.elicitation = { state: 'supported', source: `Its source calls elicitation: ${hit.file}:${hit.line}` };
+  }
+
+  /** The tools a Claude Code session knew, for a server this panel cannot ask. */
+  private fromSession(asset: Asset, info: McpInfo): void {
+    const found = sessionToolsOf(asset.name, path.join(globalScope().root, 'projects'));
+    if (!found) return;
+    info.sessionTools = found.tools;
+    info.sessionFrom = `your session of ${new Date(found.at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}`;
+  }
+
+  private async probeOne(asset: Asset): Promise<McpInfo> {
+    // A claude.ai connector is signed in at claude.ai, never here: its own server would answer 401 to a probe. Its tools are what a session loaded.
+    if (asset.source === 'claude.ai') {
+      const info: McpInfo = { auth: { keys: [], managed: true } };
+      this.fromSession(asset, info);
+      return info;
+    }
+    const config = this.configOf(asset);
+    const env = { ...process.env, ...this.runEnv };
+    const names = varRefs(JSON.stringify({ url: config.url, headers: config.headers, env: config.env, args: config.args }));
+    const keys = await Promise.all(names.map(async name => ({ name, set: await isVarSet(name, env) })));
+    const view = this.host.views().find(v => v.id === asset.scope);
+    const cwd = asset.scope !== 'global' && view?.path ? view.path : os.homedir();
+    const url = config.url && /^https?:\/\//.test(config.url) ? expand(config.url, env) : undefined;
+    let info: McpInfo;
+    if (url) {
+      const headers = Object.fromEntries(Object.entries(config.headers ?? {}).map(([k, v]) => [k, expand(String(v), env)]));
+      const bearer = Object.keys(headers).some(h => h.toLowerCase() === 'authorization') ? undefined : await bearerFor(url, this.context.secrets);
+      const sent = bearer ? { ...headers, Authorization: `Bearer ${bearer}` } : this.withToken(asset, url, headers);
+      this.connections.set(asset.id, { url, headers: sent });
+      info = await probeHttp(url, sent);
+    } else if (config.command) info = await probeStdio({ command: config.command, args: config.args, env: config.env }, cwd);
+    else info = { error: 'Its config names neither a URL nor a command.' };
+    let oauth: NonNullable<McpInfo['auth']>['oauth'];
+    if (url) {
+      const state = await oauthState(url, this.context.secrets);
+      // Asked of every HTTP server, whether or not it answered a 401: the server's metadata says whether it offers OAuth.
+      const meta = await discover(url, info.wwwAuthenticate);
+      if (meta || state !== 'signed-out') oauth = { host: new URL(meta?.authServer ?? url).host, state, registrable: !!meta?.registration_endpoint };
+    }
+    info.auth = { keys, oauth };
+    this.elicitationOf(asset, info);
+    this.registerSkills(asset, info);
+    if (info.error) this.fromSession(asset, info);
+    return info;
+  }
+
+  /** Reads a remote skill's SKILL.md over the connection and headers of the server's probe, then shows the page and its size report again. */
+  private async fetchRemote(id: string): Promise<void> {
+    const entry = this.remoteSkills.get(id);
+    if (!entry) return;
+    const link = this.connections.get(entry.server.id);
+    try {
+      if (!link) throw new Error('Only a server reached over HTTP can be read here.');
+      entry.text = await readResource(link.url, link.headers, entry.asset.remote!.uri);
+    } catch (e) {
+      entry.error = (e as Error).message;
+    }
+    if (this.selected === id) {
+      this.post({ type: 'detail', detail: this.detail(id) });
+      this.post({ type: 'slim', id, report: this.remoteReport(id) });
+    }
+  }
+
+  /** The size checks on a remote skill's description and SKILL.md; its other files are not read. */
+  private remoteReport(id: string): SlimReport | undefined {
+    const entry = this.remoteSkills.get(id);
+    if (!entry || entry.text === undefined) return undefined;
+    const doc = parseMarkdown(entry.text);
+    return analyzeSkill({ id, name: entry.asset.name, description: typeof doc.data.description === 'string' ? doc.data.description : entry.asset.description, body: doc.body, files: ['SKILL.md'], read: () => undefined, house: false });
+  }
+
+  /** The connections the probes opened, kept for reading a resource later (never persisted). */
+  private connections = new Map<string, { url: string; headers: Record<string, string> }>();
+
+  /** Gives each skill a server lists an id and an asset, so its row opens the shared skill page. */
+  private registerSkills(server: Asset, info: McpInfo): void {
+    for (const [id, e] of this.remoteSkills) if (e.server.id === server.id) this.remoteSkills.delete(id);
+    info.skills = info.skills?.map(s => {
+      const id = `mcp-skill:${server.id}:${s.name}`;
+      const asset = { id, scope: server.scope, kind: 'skill', name: s.name, description: s.description, file: s.uri, files: s.resources ?? [], mtime: 0, remote: { server: server.id, serverName: server.name, uri: s.uri } } as Asset;
+      this.remoteSkills.set(id, { asset, server });
+      return { ...s, id };
+    });
+  }
+
+  private async probe(asset: Asset): Promise<void> {
+    if (!this.probes.has(asset.id)) this.probes.set(asset.id, this.probeOne(asset));
     const info = await this.probes.get(asset.id)!;
     this.post({ type: 'mcpInfo', id: asset.id, info });
+  }
+
+  /** The key card: a masked input per missing variable; the values become Windows user variables and are used for this run's probe. */
+  private async useKey(asset: Asset): Promise<void> {
+    const info = await this.probes.get(asset.id);
+    const missing = (info?.auth?.keys ?? []).filter(k => !k.set).map(k => k.name);
+    if (!missing.length) return;
+    let error: string | undefined;
+    for (;;) {
+      const answer = await HarnessPanel.askFull({
+        key: 'click',
+        glyph: 'key',
+        title: `Use a key for ${asset.name}`,
+        sub: 'stored as a Windows user variable',
+        facts: [
+          'The value is kept as a Windows user environment variable, never in a file and never in the config.',
+          'Claude Code sessions started before now need a restart to pick it up.',
+        ],
+        fields: missing.map(name => ({ name, label: name, secret: true })),
+        fieldsError: error,
+        action: 'Save',
+      });
+      if (!answer || answer.choice !== 'ok' || !answer.values) return;
+      try {
+        for (const name of missing) {
+          const value = answer.values[name];
+          if (!value) throw new Error(`${name} is empty.`);
+          await setUserVar(name, value);
+          this.runEnv[name] = value;
+        }
+        this.reprobe(asset);
+        return;
+      } catch (e) {
+        error = (e as Error).message;
+      }
+    }
+  }
+
+  /** The browser sign-in of a server with OAuth; a server without a registration endpoint signs in through a Claude terminal. */
+  private async oauth(asset: Asset): Promise<void> {
+    const url = this.serverUrl(asset);
+    if (!url) return;
+    const info = await this.probes.get(asset.id);
+    const meta = await discover(url, info?.wwwAuthenticate);
+    if (!meta?.registration_endpoint) return this.signIn(asset);
+    try {
+      await oauthSignIn(url, meta, this.context.secrets, target => vscode.env.openExternal(vscode.Uri.parse(target)));
+    } catch (e) {
+      await HarnessPanel.askFull({ key: 'click', glyph: 'error', title: 'The sign-in did not finish', sub: asset.name, facts: [(e as Error).message], action: 'OK' });
+    }
+    this.reprobe(asset);
   }
 
   private withToken(asset: Asset, url: string, headers: Record<string, string>): Record<string, string> {
@@ -496,6 +665,24 @@ export class HarnessPanel {
       case 'mcpSignIn': {
         const asset = this.host.find(m.id);
         if (asset) this.signIn(asset);
+        return;
+      }
+      case 'mcpUseKey': {
+        const asset = this.host.find(m.id);
+        if (asset) await this.useKey(asset);
+        return;
+      }
+      case 'mcpOAuth': {
+        const asset = this.host.find(m.id);
+        if (asset) await this.oauth(asset);
+        return;
+      }
+      case 'mcpSignOut': {
+        const asset = this.host.find(m.id);
+        if (asset) {
+          await oauthSignOut(this.serverUrl(asset) ?? '', this.context.secrets);
+          this.reprobe(asset);
+        }
         return;
       }
       case 'mcpRetry': {
@@ -765,6 +952,9 @@ export class HarnessPanel {
       case 'slimAsset':
         await this.host.slimAsset?.(m.id, { confirmed: m.confirmed, remember: m.remember }, ask => this.post({ type: 'confirm', ask }));
         return;
+      case 'repairReferences':
+        await this.host.repairReferences?.(m.id);
+        return;
       case 'resolveFinding':
         await this.host.resolveFinding?.(m.id, m.finding, { confirmed: m.confirmed, remember: m.remember }, ask => this.post({ type: 'confirm', ask }));
         return;
@@ -802,7 +992,7 @@ export class HarnessPanel {
       case 'slim': {
         let report: SlimReport | undefined;
         try {
-          report = this.host.slim?.(m.id);
+          report = this.remoteSkills.has(m.id) ? this.remoteReport(m.id) : this.host.slim?.(m.id);
         } catch {
           report = undefined;
         }
@@ -819,7 +1009,7 @@ export class HarnessPanel {
         await this.host.fixFinding?.(m.scope, { text: m.text, file: m.file, line: m.line });
         return;
       case 'answer':
-        this.asks.get(m.token)?.({ choice: m.choice, text: m.text, picked: m.picked });
+        this.asks.get(m.token)?.({ choice: m.choice, text: m.text, picked: m.picked, values: m.values });
         return;
       case 'importSession': {
         const id = await this.host.importSession?.(m.scope);

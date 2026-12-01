@@ -4,11 +4,13 @@
 import type { Asset, ScopeView } from '../harness';
 import type { Detail } from '../shared/messages';
 import { isReference } from '../shared/slim';
-import { agentColorClass, command, editable, kindLabel, labelOf, mcpFailed, metaOf, openAt, persist, pluginOf, skillPluginOf, sourceName, state, std, tidyError, viewOf, vscode } from './core';
-import { cmd, cmdBox, renderRuleInfo } from './detail';
+import type { SlimReport } from '../shared/slim';
+import type { McpInfo, McpPrompt } from '../probe';
+import { agentColorClass, app, command, editable, kindLabel, labelOf, mcpFailed, metaOf, openAt, persist, pluginOf, skillPluginOf, sourceName, state, std, tidyError, viewOf, vscode } from './core';
+import { linkBtn, mcpConfigActions, renderRuleInfo } from './detail';
 import { distNotice, updateBanner } from './dist';
 import { askDrawing, drawingFigure } from './drawing';
-import { aiGroup, el, fmtAgo, icon, plural } from './dom';
+import { aiGroup, cmd, cmdBox, el, fmtAgo, icon, plural } from './dom';
 import { hideHover, placeCard } from './hover';
 import { mcpStatusWord } from './kind-page';
 import { renderMain } from './main';
@@ -16,14 +18,16 @@ import { eventsCard } from './map';
 import { modActivityOf } from './trace';
 import { renderMarkdown } from './markdown';
 import type { MdHeading } from './markdown';
-import { fmtTokens, mentionedBy, mentionsOf, originText, refChip, refRow, resolve, resolveSpan, splitDescription, tokens } from './refs';
+import { fmtTokens, mentionedBy, mentionsOf, originText, refChip, resolve, resolveSpan, splitDescription, tokens } from './refs';
 import type { Entry } from './refs';
 import { tabBar } from './repo-page';
 import type { Draft } from './state';
-import { askSlim, pathText, slimCard, slimOf, spreadCard, tileFlags } from './slim';
-import { groupHead } from './tables';
+import { askSlim, flagWords, issueCount, pathText, repairGroup, slimCard, slimOf, spreadBody, tileFlags } from './slim';
+import { assetTable, barTable, gridTable, groupHead } from './tables';
+import { KIND_FACTS } from './kind-page';
+import { askTotals } from './usage-more';
 import { askMore, moreOf } from './usage-more';
-import { askFired, askUsage, firedTab, hasFiredTab, hasUsageTab, pluginUsageTab, usageTab, usedRefList } from './usage-tab';
+import { askFired, askUsage, firedTab, hasFiredTab, hasUsageTab, pluginUsageTab, usageTab } from './usage-tab';
 import { weekAgentChip } from './week-tile';
 
 type Child = Node | string | null | undefined | false | Child[];
@@ -50,7 +54,24 @@ export const refreshUsage = () => redrawLive?.();
 // The views under the top info, one at a time behind a tab bar, the way the session page groups its delegation
 // views. The tab is remembered per kind; switching swaps the panel in place so the page keeps its scroll.
 function tabbed(a: Asset, tabs: (Tab | null)[]): HTMLElement {
-  const list = tabs.filter((t): t is Tab => !!t);
+  const phrases = pendingPhrases && pendingPhrases.id === a.id ? pendingPhrases.groups : [];
+  pendingPhrases = undefined;
+  // The last tab: every trigger phrase and example task of the description, as quoted chips.
+  const triggers: Tab | null = phrases.length
+    ? {
+        id: 'triggers',
+        label: 'Triggers & Tasks',
+        glyph: 'list-unordered',
+        about: 'The phrases that start it and the example tasks it is meant for, as its description names them.',
+        count: (phrases.find(g => g[0] === 'Triggers') || phrases[0])[1].length,
+        body: () => card(null, null, phrases.map(([label, list]) => phraseGroup(label, list, Infinity))),
+      }
+    : null;
+  // An agent's tabs read System prompt, Tools, Triggers & Tasks, Used in, Connections; a tab that is empty is left out and the rest keep this order.
+  const AGENT_ORDER = ['doc', 'tools', 'triggers', 'usage', 'skills', 'connections'];
+  const rank = (t: Tab) => (AGENT_ORDER.includes(t.id) ? AGENT_ORDER.indexOf(t.id) : AGENT_ORDER.length);
+  const joined = [...tabs, triggers].filter((t): t is Tab => !!t);
+  const list = a.kind === 'agent' ? joined.map((t, i) => ({ t, i })).sort((x, y) => rank(x.t) - rank(y.t) || x.i - y.i).map(x => x.t) : joined;
   const current = () => list.find(t => t.id === state.detailTabs[a.kind]) || list[0];
   const panelOf = () => el('div', { className: 'dv-panel', role: 'tabpanel' }, ([current().body()] as unknown[]).flat(Infinity));
   const barOf = () => tabBar(list.map(t => [t.id, t.label, t.glyph, t.about, t.count]), current().id, pick, `${kindLabel(a.kind)} views`);
@@ -87,41 +108,31 @@ function tabbed(a: Asset, tabs: (Tab | null)[]): HTMLElement {
 }
 
 // `el` flattens one level only; a card body nests groups of rows, so it is flattened fully first.
-export const card = (title: string, count: number | string | null, ...body: Child[]) =>
-  el('section', { className: 'dv-card' }, el('div', { className: 'dv-card-head' }, el('span', { className: 'dv-card-title' }, title), count === null ? null : el('span', { className: 'dv-count' }, String(count))), (body as unknown[]).flat(Infinity));
+// The head of every card: a title (text, or a node of chips) and whatever stands at its end. No card head carries a count badge, on any page
+// (the owner removed them one by one); a node (an AI group, a row of actions) stands at the end. One head for the card, the document card and the code card.
+export const cardHead = (title: string | Node, ...tail: Child[]) => el('div', { className: 'dv-card-head' }, typeof title === 'string' ? el('span', { className: 'dv-card-title' }, title) : title, tail);
+
+export const card = (title: string | Node | null, count: number | string | Node | null, ...body: Child[]) =>
+  el('section', { className: 'dv-card' }, title === null ? null : cardHead(title, count instanceof Node ? count : null), (body as unknown[]).flat(Infinity));
 
 // A labelled fact: the label in a fixed column, its value beside it. The info card is made of these, grouped by what they describe.
-const fact = (label: string, value: Child, glyph?: string | null, tip?: string, cls = '') =>
-  el('div', { className: `dv-fact${cls ? ` ${cls}` : ''}`, title: tip }, el('span', { className: 'k' }, glyph ? icon(glyph) : null, label), el('span', { className: 'v' }, value));
-
-const group = (caption: string, rows: (HTMLElement | null)[]) => {
-  const live = rows.filter((r): r is HTMLElement => !!r);
-  return live.length ? el('div', { className: 'dv-group' }, el('div', { className: 'dv-group-cap' }, caption), live) : null;
-};
-
-// A figure with its note: the figure in the text color, the note muted. A note is cut to the row's width; the hover card
+// With a `note` the value is a figure (a string) and the note beside it is muted and cut to the row's width; the hover card then
 // carries the label, the whole note and the tip.
 const UNKNOWN = new Set(['Unknown', '...', '-']);
-const tile = (n: string, label: string, glyph: string, note: string, tone?: string, tip?: string) =>
-  fact(label, [el('span', { className: `n${UNKNOWN.has(n) ? ' unk' : ''}` }, n), el('span', { className: `kpi-note${tone ? ` ${tone}` : ''}` }, note)], glyph, [label, note, tip].filter(Boolean).join('\n'));
+const fact = (label: string, value: Child, glyph?: string | null, tip?: string, cls = '', note?: string, tone?: string) =>
+  el(
+    'div',
+    { className: `dv-fact${cls ? ` ${cls}` : ''}`, title: note === undefined ? tip : [label, note, tip].filter(Boolean).join('\n') },
+    el('span', { className: 'k' }, glyph ? icon(glyph) : null, label),
+    el('span', { className: 'v' }, note === undefined ? value : [el('span', { className: `n${UNKNOWN.has(String(value)) ? ' unk' : ''}` }, value), el('span', { className: `kpi-note${tone ? ` ${tone}` : ''}` }, note)])
+  );
+
+const group = (caption: string, rows: (HTMLElement | null)[], tail?: HTMLElement | null) => {
+  const live = rows.filter((r): r is HTMLElement => !!r);
+  return live.length ? el('div', { className: 'dv-group' }, el('div', { className: 'dv-group-cap' }, caption, tail ? el('span', { className: 'dv-group-tail' }, tail) : null), live) : null;
+};
 
 const stats = (caption: string, cells: (HTMLElement | null)[]) => group(caption, cells);
-
-// What a skill adds beyond Claude Code: the .agents/skills copy and who loads it, Codex's openai.yaml, and the Agent Skills spec check.
-function agentFacts(a: Asset): HTMLElement | null {
-  const cells: HTMLElement[] = [];
-  if (a.agents)
-    cells.push(
-      a.agents.claude
-        ? tile('Loaded', 'Claude Code', 'layers', 'from .claude/skills', undefined, `The copy in .claude/skills is what Claude Code loads. The copy in ${a.agents.dir} is for the other agents; Claude Code reads nothing under .agents.`)
-        : tile('Not loaded', 'Claude Code', 'layers', 'only in .agents/skills', 'warn', `This skill sits only in ${a.agents.dir}. Claude Code reads nothing under .agents, so it never loads here. Copy it to .claude/skills to use it in Claude Code.`),
-      tile(String(a.agents.loadedBy.length), 'Loaded by', 'organization', a.agents.loadedBy.join(', '), undefined, `${a.agents.loadedBy.join('\n')}\nread the copy in .agents/skills.`)
-    );
-  if (a.codex)
-    cells.push(tile(a.codex.implicit ? 'Implicit' : 'Explicit only', 'Codex', 'play', a.codex.implicit ? 'may start on its own' : 'allow_implicit_invocation: false', undefined, 'agents/openai.yaml: policy.allow_implicit_invocation is the counterpart of disable-model-invocation. False means Codex runs the skill only when it is named.'));
-  if (a.spec) cells.push(a.spec.length ? tile(String(a.spec.length), 'Spec', 'checklist', plural(a.spec.length, 'problem'), 'warn', a.spec.join('\n')) : tile('Valid', 'Spec', 'checklist', 'Agent Skills spec'));
-  return cells.length ? stats('Agents', cells) : null;
-}
 
 const fieldOf = (draft: Draft, key: string) => draft.fields.find(f => f.key === key)?.value;
 const listField = (v: unknown) => (Array.isArray(v) ? v.map(String) : typeof v === 'string' ? v.split(/[,\n]/) : []).map(s => s.trim()).filter(Boolean);
@@ -170,9 +181,11 @@ function descBlock(text: string): HTMLElement {
   return el('div', {}, box, toggle);
 }
 
-// Trigger phrases and example tasks as chips; past twelve, a "+N more" chip opens the rest.
-function phraseGroup(label: string, phrases: string[]): HTMLElement {
-  const shown = 12;
+// The trigger phrases and example tasks the info card read out of the description, for the Triggers & Tasks tab of the same page.
+let pendingPhrases: { id: string; groups: [string, string[]][] } | undefined;
+
+// Trigger phrases and example tasks as chips; past `shown`, a "+N more" chip opens the rest.
+function phraseGroup(label: string, phrases: string[], shown = 12): HTMLElement {
   const chips = phrases.map((t, i) => el('span', { className: `dv-phrase${i >= shown ? ' extra' : ''}` }, t));
   const box = el('div', { className: 'dv-phrases collapsed' }, el('span', { className: 'dv-phrases-label' }, label), chips);
   if (phrases.length > shown) {
@@ -224,14 +237,16 @@ function hero(a: Asset, v: ScopeView | undefined, draft: Draft | undefined, desc
   const details = group('Details', [rest ? fact('Origin', rest, 'source-control') : null, ...(draft ? factRows(a, draft) : []), ...rows]);
   // Memory and rules say when they load in their Loads and Always loaded rows, and the other kinds have no description to miss.
   const noDesc = !['skill', 'agent', 'command', 'outputStyle'].includes(a.kind);
-  const body = [text ? descBlock(text) : noDesc ? null : el('p', { className: `dv-desc muted${missing ? ' warn' : ''}` }, missing ? 'No description, so Claude cannot tell when to use it.' : 'No description.'), groups.map(([label, phrases]) => phraseGroup(label, phrases)), extra];
+  const body = [text ? descBlock(text) : noDesc ? null : el('p', { className: `dv-desc muted${missing ? ' warn' : ''}` }, missing ? 'No description, so Claude cannot tell when to use it.' : 'No description.'), extra];
+  pendingPhrases = { id: a.id, groups };
   const cols = details || measures ? el('div', { className: 'dv-cols' }, details, measures) : null;
   if (!cols && !body.flat(Infinity).some(Boolean)) return null;
   return el('section', { className: 'dv-hero' }, (body as unknown[]).flat(Infinity), cols);
 }
 
 // A reference list: rows that hover-preview and open the element.
-const refList = (entries: Entry[], empty: string) => (entries.length ? el('div', { className: 'ref-list' }, entries.map(refRow)) : el('div', { className: 'dv-empty' }, empty));
+const refList = (entries: Entry[], empty: string) =>
+  entries.length ? assetTable(entries, new Set(entries.map(e => e.a.kind)).size > 1 ? [['Type', 96, (a: Asset) => kindLabel(a.kind)]] : [], '', 'Items', entries.some(e => e.v.id !== entries[0].v.id), true) : el('div', { className: 'dv-empty' }, empty);
 
 // A permission rule like `Bash(git:*)` reads as the tool and, muted, what it is limited to.
 const toolChip = (t: string) => {
@@ -328,28 +343,37 @@ const FILE_ICONS: [RegExp, string][] = [
 const fileChip = (a: Asset, rel: string) =>
   el('button', { type: 'button', className: 'ref ref-file', title: `Open ${rel}`, onclick: () => command('openFile', { id: a.id, rel }) }, icon((FILE_ICONS.find(([re]) => re.test(rel)) || [null, 'file'])[1] as string), el('span', {}, rel));
 
-// A skill's files under one collapsible header per top folder; a click opens the file.
-function filesCard(a: Asset, title: string, files: string[]): HTMLElement | null {
-  if (!files.length) return null;
-  const groups = new Map<string, string[]>();
-  for (const f of files) {
-    const top = f.includes('/') ? f.split('/')[0] : '';
-    groups.set(top, [...(groups.get(top) || []), f]);
-  }
-  const order = [...groups.keys()].sort((x, y) => (x ? 0 : 1) - (y ? 0 : 1) || x.localeCompare(y));
-  const row = (f: string, top: string) =>
-    el('button', { type: 'button', className: 'dv-file', title: f, onclick: () => command('openFile', { id: a.id, rel: f }) }, icon((FILE_ICONS.find(([re]) => re.test(f)) || [null, 'file'])[1] as string), pathText(top ? f.slice(top.length + 1) : f));
-  return card(
-    title,
-    files.length,
-    order.map(top => {
-      const list = groups.get(top) as string[];
-      if (!top || order.length === 1) return list.map(f => row(f, order.length === 1 ? top : ''));
-      const key = `${title.toLowerCase()}|${a.id}|${top}`;
-      const folded = state.foldedGroups.has(key);
-      return [groupHead('origin-label dv-folder', key, folded, 'folder', top, list.length, renderMain), folded ? null : list.map(f => row(f, top))];
-    })
+// A skill's files as flat rows in the page's one list layout: the relative path (the folder part shrinks first, the file name stays whole); a click opens the file.
+const fileRows = (a: Asset, files: string[]) =>
+  barTable(
+    [...files]
+      .sort((x, y) => (x.includes('/') ? 1 : 0) - (y.includes('/') ? 1 : 0) || x.localeCompare(y))
+      .map(f => ({ path: true, glyph: (FILE_ICONS.find(([re]) => re.test(f)) || [null, 'file'])[1] as string, label: f, tone: '', title: `${f}\nOpens the file.`, open: () => command('openFile', { id: a.id, rel: f }) })),
+    'Files'
   );
+
+function filesCard(a: Asset, title: string, files: string[], counted = true): HTMLElement | null {
+  if (!files.length) return null;
+  return card(title, counted ? files.length : null, fileRows(a, files));
+}
+
+// The skill's Content tab: one card whose head holds two chip tabs, References and Files (a tab only when it has items), and, while
+// References is shown and a flag exists, the Repair group at the head's right end.
+const contentSub = new Map<string, 'references' | 'files'>();
+function contentCard(a: Asset, slim: SlimReport | undefined, references: string[], plain: string[]): HTMLElement {
+  const tabs = ([references.length ? 'references' : null, plain.length ? 'files' : null].filter(Boolean)) as ('references' | 'files')[];
+  const asked = contentSub.get(a.id);
+  const cur = asked && tabs.includes(asked) ? asked : tabs[0];
+  const chips = tabBar(
+    tabs.map(t => [t, t === 'references' ? 'References' : 'Files', t === 'references' ? 'references' : 'files', t === 'references' ? 'The files SKILL.md links to, with what each costs.' : "The skill's other files."]),
+    cur,
+    (t: 'references' | 'files') => (contentSub.set(a.id, t), renderMain()),
+    'Content',
+    { host: app, cls: 'dv-card-tabs' }
+  );
+  const open = (rel: string) => command('openFile', { id: a.id, rel });
+  const list = cur === 'references' ? (slim && slim.refs.length ? spreadBody(slim, open) : [fileRows(a, references)]) : [fileRows(a, plain)];
+  return card(chips, cur === 'references' && slim ? repairGroup(a, slim) : null, list);
 }
 
 // A synced Cowork plugin as a read-only page in the grammar of the other detail pages: the info card (description, then the
@@ -431,15 +455,15 @@ const DOC_ABOUT: Record<string, string> = {
 
 function docCard(a: Asset, body: string, doc: HTMLElement): HTMLElement {
   const edit = el('button', { type: 'button', className: 'link', onclick: () => setMode('edit') }, icon('edit'), 'Edit');
+  const open = el('button', { type: 'button', className: 'link', title: 'Open in editor\nThe file in a VS Code editor tab.', onclick: () => command('openFile', { id: a.id }) }, icon('go-to-file'), 'Open in editor');
   return el(
     'section',
     { className: 'dv-card dv-doc' },
-    el(
-      'div',
-      { className: 'dv-card-head' },
-      el('span', { className: 'dv-card-title' }, DOC_TITLE[a.kind] || 'Content'),
+    cardHead(
+      DOC_TITLE[a.kind] || 'Content',
       el('span', { className: 'dv-count' }, `${plural(lines(body), 'line')} · ${plural(words(body), 'word')} · ${fmtTokens(tokens(body))} tokens`),
       el('span', { className: 'dv-spacer' }),
+      a.remote ? null : open,
       editable() ? edit : null
     ),
     body.trim() ? doc : el('div', { className: 'dv-empty' }, 'Empty.')
@@ -465,36 +489,36 @@ function fileParts(files: string[]): string {
 function kpisFor(a: Asset, draft: Draft, description: string, mentions: Entry[], mentioned: Entry[], tools: string[]): HTMLElement | null {
   const body = draft.body;
   const desc = `${fmtTokens(tokens(description))} tokens`;
-  const connections = tile(String(mentions.length + mentioned.length), 'Connections', 'references', `refers to ${mentions.length} · referred to by ${mentioned.length}`);
-  const toolTile = tile(tools.length ? String(tools.length) : 'All', 'Tools', 'tools', tools.length ? `${tools.filter(t => t.startsWith('mcp__')).length} from MCP servers` : 'no tools list: inherits all');
+  const connections = fact('Connections', String(mentions.length + mentioned.length), 'references', undefined, '', `refers to ${mentions.length} · referred to by ${mentioned.length}`);
+  const toolTile = fact('Tools', tools.length ? String(tools.length) : 'All', 'tools', undefined, '', tools.length ? `${tools.filter(t => t.startsWith('mcp__')).length} from MCP servers` : 'no tools list: inherits all');
   const always = metaOf(a).paths ? false : true;
   const flags = tileFlags(a, a.kind === 'skill' ? slimOf(a.id) : undefined);
   const set: Record<string, HTMLElement[]> = {
     skill: [
-      tile(desc.replace(' tokens', ''), 'Always loaded', 'layers', flags.desc?.note ?? 'tokens: the description, in every session', flags.desc?.tone, flags.desc?.tip),
-      tile(fmtTokens(tokens(body)), 'On use', 'play', flags.body?.note ?? 'tokens: SKILL.md when the skill runs', flags.body?.tone, flags.body?.tip),
-      tile(String(Math.max(1, (a.files || []).length)), 'Files', 'files', fileParts(a.files || [])),
+      fact('Always loaded', desc.replace(' tokens', ''), 'layers', flags.desc?.tip, '', flags.desc?.note ?? 'tokens: the description, in every session', flags.desc?.tone),
+      fact('On use', fmtTokens(tokens(body)), 'play', flags.body?.tip, '', flags.body?.note ?? 'tokens: SKILL.md when the skill runs', flags.body?.tone),
+      fact('Files', String(Math.max(1, (a.files || []).length)), 'files', undefined, '', fileParts(a.files || [])),
       connections,
     ],
-    agent: [tile(desc.replace(' tokens', ''), 'Always loaded', 'layers', 'tokens: the description, in the agent list'), tile(fmtTokens(tokens(body)), 'System prompt', 'hubot', 'tokens, when the agent starts'), toolTile, connections],
-    command: [tile(desc.replace(' tokens', ''), 'Always loaded', 'layers', 'tokens: the description'), tile(fmtTokens(tokens(body)), 'On use', 'play', `tokens, when you run /${a.name}`), tile(String(tools.length), 'Pre-approved', 'tools', 'tools that run without asking'), connections],
+    agent: [fact('Always loaded', desc.replace(' tokens', ''), 'layers', undefined, '', 'tokens: the description, in the agent list'), fact('System prompt', fmtTokens(tokens(body)), 'hubot', undefined, '', 'tokens, when the agent starts'), toolTile, connections],
+    command: [fact('Always loaded', desc.replace(' tokens', ''), 'layers', undefined, '', 'tokens: the description'), fact('On use', fmtTokens(tokens(body)), 'play', undefined, '', `tokens, when you run /${a.name}`), fact('Pre-approved', String(tools.length), 'tools', undefined, '', 'tools that run without asking'), connections],
     rule: [
-      tile(always ? 'Always' : 'On match', 'Loads', 'law', always ? 'in every session' : 'when Claude reads a matching file'),
-      tile(fmtTokens(tokens(body)), 'Size', 'symbol-ruler', 'tokens'),
-      tile(String((metaOf(a).paths || []).length), 'Paths', 'filter', 'globs in the frontmatter', undefined, (metaOf(a).paths || []).join('\n')),
+      fact('Loads', always ? 'Always' : 'On match', 'law', undefined, '', always ? 'in every session' : 'when Claude reads a matching file'),
+      fact('Size', fmtTokens(tokens(body)), 'symbol-ruler', undefined, '', 'tokens'),
+      fact('Paths', String((metaOf(a).paths || []).length), 'filter', (metaOf(a).paths || []).join('\n'), '', 'globs in the frontmatter'),
       connections,
     ],
     memory: [
       a.load
-        ? tile(a.load.state === 'loaded' ? 'Loaded' : a.load.state === 'on read' ? 'On read' : 'Not loaded', 'Claude Code', 'layers', a.load.state === 'on read' ? 'when Claude reads a file in this folder' : a.load.state === 'loaded' ? 'at the start of every session here' : 'Claude Code does not read this file', a.load.state === 'not loaded' ? 'warn' : undefined, a.load.why)
-        : tile(fmtTokens(tokens(body)), 'Always loaded', 'layers', 'tokens, in every session here'),
-      tile(String(lines(body)), 'Lines', 'list-flat', plural(words(body), 'word')),
-      tile(String((body.match(/^@\S+/gm) || []).length), 'Imports', 'references', '@-lines that pull in more files'),
+        ? fact('Claude Code', a.load.state === 'loaded' ? 'Loaded' : a.load.state === 'on read' ? 'On read' : 'Not loaded', 'layers', a.load.why, '', a.load.state === 'on read' ? 'when Claude reads a file in this folder' : a.load.state === 'loaded' ? 'at the start of every session here' : 'Claude Code does not read this file', a.load.state === 'not loaded' ? 'warn' : undefined)
+        : fact('Always loaded', fmtTokens(tokens(body)), 'layers', undefined, '', 'tokens, in every session here'),
+      fact('Lines', String(lines(body)), 'list-flat', undefined, '', plural(words(body), 'word')),
+      fact('Imports', String((body.match(/^@\S+/gm) || []).length), 'references', undefined, '', '@-lines that pull in more files'),
       connections,
     ],
     outputStyle: [
-      tile(fmtTokens(tokens(body)), 'Size', 'symbol-ruler', 'tokens, replacing the default style'),
-      tile(fieldOf(draft, 'keep-coding-instructions') === true ? 'Kept' : 'Replaced', 'Coding instructions', 'code', 'of the default system prompt'),
+      fact('Size', fmtTokens(tokens(body)), 'symbol-ruler', undefined, '', 'tokens, replacing the default style'),
+      fact('Coding instructions', fieldOf(draft, 'keep-coding-instructions') === true ? 'Kept' : 'Replaced', 'code', undefined, '', 'of the default system prompt'),
       connections,
     ],
   };
@@ -520,7 +544,7 @@ function markdownView(d: Detail, draft: Draft): Child[] {
     link: linkHook(a),
   });
   const skills = listField(fieldOf(draft, 'skills'));
-  const outline = outlineCard(headings);
+  const outline = a.kind === 'skill' ? null : outlineCard(headings);
   const references = (a.files || []).filter(isReference);
   const plain = (a.files || []).filter(f => f !== 'SKILL.md' && !isReference(f));
   const paths = metaOf(a).paths || [];
@@ -529,40 +553,60 @@ function markdownView(d: Detail, draft: Draft): Child[] {
   const allowedCount = new Set([...tools.map(t => t.replace(/\(.*$/, '')), ...named]).size;
   const allowedToolsTab = { id: 'tools', label: 'Tools', glyph: 'tools', about: 'The tools it runs without asking, and the ones its instructions name.', count: allowedCount || undefined, body: () => allowedToolsCard(a, tools, named, draft) };
   // Every render asks where it was used, so the badge fills in from an existing index; open on the tab, it builds one.
-  const usedIn = hasUsageTab(a) ? usageTab(a) : null;
+  const usedIn = hasUsageTab(a) && !a.remote ? usageTab(a) : null;
   if (usedIn) askUsage(a, state.detailTabs[a.kind] === 'usage');
   // A skill's size and spread: asked once per loaded page, and the page repaints when the answer differs.
   askSlim(a);
   const slim = a.kind === 'skill' ? slimOf(a.id) : undefined;
   const slimNote = slimCard(a, slim);
-  const flagged = slim ? slim.spread.orphan.length + slim.spread.nested.length + slim.spread.giant.length + (slim.spread.manyTiny ? 1 : 0) : 0;
+  // The entries of allowed-tools as written: a list, or a string split on commas and spaces outside parentheses.
+  const writtenTools = (v: unknown): string[] => {
+    if (Array.isArray(v)) return v.map(x => String(x).trim()).filter(Boolean);
+    const out: string[] = [];
+    let cur = '';
+    let depth = 0;
+    for (const ch of String(v ?? '')) {
+      if (ch === '(') depth++;
+      if (ch === ')') depth = Math.max(0, depth - 1);
+      if (!depth && /[\s,]/.test(ch)) {
+        if (cur) out.push(cur);
+        cur = '';
+      } else cur += ch;
+    }
+    if (cur) out.push(cur);
+    return out;
+  };
+  const allowedEntries = a.kind === 'skill' ? writtenTools(fieldOf(draft, 'allowed-tools')) : [];
+  // Its own card, only when the field has an entry: the entries as written.
+  const allowedRow = allowedEntries.length ? card('Allowed tools', null, el('div', { className: 'dv-tool-chips' }, allowedEntries.map(t => el('span', { className: 'dv-tool' }, t)))) : null;
+  const flags = slim ? flagWords(slim) : [];
   askDrawing(a);
   return [
     drawingFigure(a),
     // A skill's page has no info card: the drawing says what it does; only the sync notices that card carried stay.
     a.kind === 'skill' ? distNotice(a) : hero(a, v, draft, description, [], a.kind === 'agent' ? [weekAgentChip(a)] : [], kpisFor(a, draft, description, mentions, mentioned, tools)),
     a.kind === 'skill' ? updateBanner(a) : null,
-    a.kind === 'skill' ? agentFacts(a) : null,
     tabbed(a, [
       {
         id: 'doc',
-        label: DOC_TITLE[a.kind] || 'Content',
+        label: a.kind === 'skill' ? 'Overview' : DOC_TITLE[a.kind] || 'Content',
         glyph: 'book',
         about: DOC_ABOUT[a.kind] || 'The file as Claude reads it.',
-        body: () => (outline ? el('div', { className: 'dv-grid' }, el('div', { className: 'dv-main' }, slimNote, docCard(a, draft.body, doc)), el('aside', { className: 'dv-side' }, outline)) : [slimNote, docCard(a, draft.body, doc)]),
+        body: () => (outline ? el('div', { className: 'dv-grid' }, el('div', { className: 'dv-main' }, allowedRow, docCard(a, draft.body, doc)), el('aside', { className: 'dv-side' }, outline)) : [allowedRow, docCard(a, draft.body, doc)]),
       },
-      usedIn,
-      a.kind === 'skill' && references.length
+      a.kind === 'skill' && (references.length || plain.length)
         ? {
             id: 'references',
-            label: 'References',
+            label: 'Content',
             glyph: 'library',
-            about: 'The markdown files beside SKILL.md that Claude reads when the instructions send it there, with their tokens and what is wrong with their place in the skill.',
-            count: flagged ? `${references.length} · ${flagged} flagged` : references.length,
-            body: () => (slim && slim.refs.length ? spreadCard(a, slim, rel => command('openFile', { id: a.id, rel })) : filesCard(a, 'References', references)),
+            about: 'The markdown pages Claude opens when SKILL.md sends it there, with their tokens and what is wrong with their place in the skill, and the scripts, templates and other files beside SKILL.md.',
+            count: flags.length ? flags.join(' · ') : references.length + plain.length,
+            body: () => contentCard(a, slim, references, plain),
           }
         : null,
-      a.kind === 'skill' && plain.length ? { id: 'files', label: 'Files', glyph: 'files', about: 'The scripts, templates and other files beside SKILL.md.', count: plain.length, body: () => filesCard(a, 'Files', plain) } : null,
+      // What the measuring flagged on the description and SKILL.md: a tab only while there is an issue.
+      slimNote ? { id: 'issues', label: 'Issues', glyph: 'warning', about: 'What is wrong with the description and SKILL.md: too long, or more than an index entry.', count: issueCount(slim), body: () => slimNote } : null,
+      usedIn,
       a.kind === 'skill' && a.codex
         ? { id: 'codex', label: 'Codex', glyph: 'file-code', about: 'agents/openai.yaml: the file the Codex app reads for this skill.', body: () => card('agents/openai.yaml', null, el('pre', { className: 'md-pre dv-code', tabindex: '0' }, el('code', {}, a.codex!.text))) }
         : null,
@@ -578,19 +622,15 @@ function markdownView(d: Detail, draft: Draft): Child[] {
               card(
                 'Preloaded skills',
                 skills.length,
-                el(
-                  'div',
-                  { className: 'ref-list' },
-                  skills.map(s => {
-                    const e = resolve(s, a);
-                    return e ? refRow(e) : el('div', { className: 'dv-empty warn' }, `${s}: no skill with this name`);
-                  })
-                )
+                [
+                  refList(skills.map(s => resolve(s, a)).filter((e): e is Entry => !!e), 'No preloaded skill resolves.'),
+                  skills.filter(s => !resolve(s, a)).map(s => el('div', { className: 'dv-empty warn' }, `${s}: no skill with this name`)),
+                ]
               ),
           }
         : null,
       a.kind === 'rule' ? { id: 'paths', label: 'Paths', glyph: 'filter', about: 'The globs that load the rule, and the files each one matches.', count: paths.length, body: () => card('Paths', null, renderRuleInfo(a, false)) } : null,
-      {
+      a.remote ? null : {
         id: 'connections',
         label: 'Connections',
         glyph: 'references',
@@ -604,67 +644,53 @@ function markdownView(d: Detail, draft: Draft): Child[] {
             card('Referred to by', mentioned.length, refList(mentioned, 'Nothing in the harness names it.'))
           ),
       },
-      a.kind === 'skill' ? allowedToolsTab : null,
     ]),
   ];
 }
 
-// A server's status for the header command bar: one line (icon, word, the server's own message; the text from `claude mcp list`
-// is its hover card) with Retry beside it, and Sign in as a command the bar's AI group takes in.
-export function mcpStatusParts(a: Asset): { status: HTMLElement; signIn: HTMLElement | null } {
-  const v = viewOf(a.scope);
-  // A claude.ai connector is read only: its status is what `claude mcp list` reports, never a probe of its server, and it has no sign-in here.
-  const managed = a.source === 'claude.ai';
-  const info = managed ? undefined : state.mcpInfo[a.id];
-  const off = a.enabled === false;
+const ELICITATION_NOTE = 'MCP has no server-side declaration of elicitation: the client declares it and the server sends elicitation/create during a call, so a listing cannot tell.';
+const elicitationText = (info?: { elicitation?: { state: string } }) => ({ supported: 'Supported', unsupported: 'Not supported' } as Record<string, string>)[info?.elicitation?.state ?? ''] || 'Unknown';
+
+// How a server signs in: one row per method that applies, each with its action inline. A key is a ${VAR} the config references and a Windows
+// user variable holds; OAuth is the browser sign-in the server offers. A key's value and a token are never shown.
+const authLink = (a: Asset, label: string, type: 'mcpUseKey' | 'mcpOAuth' | 'mcpSignOut', cls = '') =>
+  el('button', { type: 'button', className: `link${cls ? ` ${cls}` : ''}`, onclick: () => vscode.postMessage({ type, id: a.id }) }, label);
+
+function authGroup(a: Asset, info: McpInfo | undefined, managed: boolean): HTMLElement | null {
+  if (managed) return group('Auth', [fact('Auth', [el('span', { className: 'ell' }, 'Managed by claude.ai'), linkBtn('link-external', 'Manage on claude.ai', `Manage on claude.ai
+Managed by Claude.ai: change it on its settings page.`, () => command('openCowork', { target: 'connectors' }))], 'cloud')]);
+  const auth = info?.auth;
+  if (!info || !auth) return null;
+  const rows: HTMLElement[] = [];
+  const keyRow = () =>
+    auth.keys.length &&
+    rows.push(fact('Key', [el('span', { className: 'ell' }, auth.keys.map(k => `${k.name} ${k.set ? 'set' : 'not set'}`).join(', ')), auth.keys.some(k => !k.set) ? authLink(a, 'Use a key', 'mcpUseKey') : null], 'key'));
+  const o = auth.oauth;
+  // OAuth first, the key second, whenever both apply.
+  if (o)
+    rows.push(fact('OAuth', [el('span', { className: 'ell' }, `${o.host} · ${{ 'signed-in': 'signed in', expired: 'sign-in expired', 'signed-out': 'not signed in' }[o.state]}`), o.state === 'signed-in' ? authLink(a, 'Sign out', 'mcpSignOut') : authLink(a, 'Sign in', 'mcpOAuth', 'needs-sign-in')], 'account'));
+  else if (info.signIn && !auth.keys.length) rows.push(fact('OAuth', [el('span', { className: 'ell' }, 'sign-in needed'), authLink(a, 'Sign in', 'mcpOAuth', 'needs-sign-in')], 'account'));
+  keyRow();
+  // Retry asks a server that did not answer again; it sits in the group's head.
   const busy = state.mcpBusy[a.id] === 'busy';
-  const problem = info && info.error && !off;
-  const needsSignIn = !managed && (!!(info && info.error && info.signIn) || /auth/i.test(a.status || ''));
-  const word = mcpStatusWord(a);
-  const wordText = managed && word === 'Sign-in' ? tidyError(a.status) : word === 'Sign-in' || (word === '-' && needsSignIn && !off) ? 'Needs sign-in' : word === '-' ? (info ? 'Unknown' : '...') : word || (info ? 'Unknown' : '...');
-  const listed = a.status && a.status !== word ? tidyError(a.status) : '';
-  const tone = off ? 'warn' : problem || mcpFailed(a) ? 'bad' : word === 'Connected' ? 'ok' : 'warn';
-  const message = off
-    ? `Switched off ${v && v.id !== 'global' ? `in ${v.label}` : 'in every folder'}. Switch it on to connect, sign in or retry.`
-    : problem
-      ? (state.mcpBusy[a.id] === 'done' ? 'Checked again: ' : '') + tidyError(info.error)
-      : '';
-  const sameAsWord = message.replace(/\.$/, '').toLowerCase() === wordText.toLowerCase();
-  const statusText = off || (problem && sameAsWord) ? message : problem ? `${wordText} · ${message}` : listed ? `${wordText} · ${listed}` : wordText;
-  const line = el(
-    'div',
-    { className: `dv-notice line ${tone}`, role: tone === 'bad' ? 'alert' : 'status', title: problem && listed ? `${wordText}\n${listed}` : undefined },
-    icon(off ? 'circle-slash' : tone === 'ok' ? 'pass' : tone === 'bad' ? 'error' : 'warning'),
-    el('span', { className: 'dv-notice-text' }, statusText)
-  );
-  const retry = problem
-    ? cmdBox(
-        'Server',
-        '',
-        cmd(busy ? 'loading' : 'refresh', busy ? 'Retrying...' : 'Retry', 'Retry\nAsk the server for its tools again.', () => {
-          state.mcpBusy[a.id] = 'busy';
-          vscode.postMessage({ type: 'mcpRetry', id: a.id });
-          renderMain();
-        }, { disabled: busy })
-      )
-    : null;
-  const signIn = problem && info.signIn ? cmd('sign-in', 'Sign in', 'Sign in\nA Claude in a terminal runs /mcp, where the server asks you to sign in.', () => vscode.postMessage({ type: 'mcpSignIn', id: a.id })) : null;
-  return { status: el('div', { className: 'cmd-status' }, line, retry), signIn };
+  const retry = info.error && a.enabled !== false ? linkBtn(busy ? 'loading' : 'refresh', busy ? 'Retrying...' : 'Retry', `Retry
+Ask the server for its tools again.`, () => ((state.mcpBusy[a.id] = 'busy'), vscode.postMessage({ type: 'mcpRetry', id: a.id }), renderMain()), { disabled: busy }) : null;
+  return group('Auth', rows.length ? rows : [fact('Auth', 'None', 'unlock')], retry);
 }
 
 function mcpView(d: Detail): Child[] {
   const a = d.asset;
   const v = viewOf(a.scope);
   const managed = a.source === 'claude.ai';
-  const info = managed ? undefined : state.mcpInfo[a.id];
-  const toolList = info && !info.error ? info.tools || [] : [];
+  const info = state.mcpInfo[a.id];
+  const live = !!info && !info.error;
+  // A server the panel cannot ask lists the tools a Claude Code session knew; a live answer always wins.
+  const toolList = live ? info!.tools || [] : info?.sessionTools || [];
   // Calls per tool from the usage index, when one exists; tool names in transcripts have anything but letters, digits, _ and - replaced by _.
   askMore(a, false);
   const usage = moreOf(a.id)?.more;
   const calls = usage ? usage.total : undefined;
   const callsOf = (name: string) => (usage ? (usage.tools || []).find(x => x.name === name.replace(/[^A-Za-z0-9_-]/g, '_'))?.count ?? 0 : undefined);
-  const callsChip = (n: number | undefined) =>
-    n === undefined ? null : el('span', { className: `dv-tool-calls${n ? '' : ' none'}`, title: n ? `Called ${plural(n, 'time')} in recorded sessions` : 'Never called in a recorded session' }, n ? plural(n, 'call') : 'no calls');
   const enabled = el(
     'label',
     { className: 'dv-switch' },
@@ -674,56 +700,84 @@ function mcpView(d: Detail): Child[] {
   const off = a.enabled === false;
   const problem = info && info.error && !off;
   const needsSignIn = !managed && (!!(info && info.error && info.signIn) || /auth/i.test(a.status || ''));
-  const repo = v && v.id !== 'global' ? v.label : '';
-  // MCP servers rarely describe themselves: say where it is registered and when Claude Code starts it.
-  const where =
-    a.source === 'claude.ai'
-      ? 'A connector of your claude.ai account; Claude Code connects to it in every session.'
-      : a.source === 'plugin'
-        ? `Started by the ${pluginOf(a)} plugin in every session while the plugin is enabled.`
-        : a.source === 'project'
-          ? `Registered in ${repo || 'the repo'}'s .mcp.json, so everyone who clones the repo gets it.`
-          : a.source === 'local'
-            ? `Registered for ${repo || 'one repo'} only, in your ~/.claude.json.`
-            : 'Registered in your ~/.claude.json; Claude Code starts it in every session.';
-  const unknown = !!(info && info.error) || off || managed;
-  const why = off ? 'switched off' : managed ? 'Claude Code loads them in a session' : needsSignIn ? 'until you sign in' : 'the server did not answer';
-  // Tools and Tool list both say Unknown for the same reason: one cell then, with both in its hover card.
-  const cells = unknown
-    ? [tile('Unknown', 'Tools and tool list', 'tools', why, undefined, managed && !off ? "The server's tools, and what its tool list costs in tokens each session, are not read here: Claude Code loads the tool list in a session." : `The server's tools, and what its tool list costs in tokens each session, are unknown ${why}.`)]
-    : [
-        tile(info ? String(toolList.length) : '...', 'Tools', 'tools', info ? `${info.server || labelOf(a)}${info.version ? ` ${info.version}` : ''}` : 'asking the server'),
-        tile(info ? fmtTokens(toolList.reduce((n, t) => n + tokens(`${t.name} ${t.description}`), 0)) : '...', 'Tool list', 'layers', !info ? 'asking the server' : calls === undefined ? 'tokens of names and descriptions' : `tokens every session, ${plural(calls, 'call')}`),
-      ];
   // The Scope tile said what the header's origin and the Source chip already say, so it is gone.
-  const heroCard = hero(a, v, undefined, a.about || where, [], [
+  const heroCard = hero(a, v, undefined, a.about || '', [], [
     fact('Source', sourceName(a), 'source-control'),
     a.target ? fact('Address', el('span', { className: 'ell' }, a.target), 'link', `Address
 ${a.target}`) : null,
     pluginOf(a) ? fact('Plugin', pluginOf(a), 'extensions') : null,
+    fact('Elicitation', elicitationText(info), 'comment', `Elicitation
+${(info && info.elicitation ? info.elicitation.source : ELICITATION_NOTE)}`),
     fact('Enabled', [enabled, !v && a.offIn ? el('span', { className: 'dv-note' }, `Off in ${a.offIn} of ${plural(a.folders, 'folder')}.`) : null], 'check'),
-  ].filter((c): c is HTMLElement => !!c), stats('Tools offered', cells));
+  ].filter((c): c is HTMLElement => !!c), authGroup(a, info, managed));
+  const fromLine = !live && toolList.length && info?.sessionFrom ? el('div', { className: 'dv-note' }, `From ${info.sessionFrom}`) : null;
+  // The tools, in the shared table: the name, the description cut to one line (all of it in the hover), and how often it was called.
+  const callsText = (n: number | undefined) => (n === undefined ? '' : n ? plural(n, 'call') : 'no calls');
   const tools = () =>
     card(
       'Tools',
-      info && !info.error ? toolList.length : null,
-      managed
-        ? el('div', { className: 'dv-empty' }, off ? 'No tool list while the server is switched off.' : 'Claude Code loads the tool list in a session.')
-        : !info
-        ? el('div', { className: 'dv-empty' }, 'Asking the server for its tools...')
-        : info.error
-          ? el('div', { className: 'dv-empty' }, off ? 'No tool list while the server is switched off.' : needsSignIn ? 'The tool list is unknown until you sign in.' : 'No tool list while the server does not answer.')
-          : el('div', { className: 'dv-tool-cards' }, toolList.map(t => el('div', { className: 'dv-tool-card' }, el('div', { className: 'dv-tool-head' }, el('span', { className: 'dv-tool-name' }, t.name), callsChip(callsOf(t.name))), t.description ? el('span', { className: 'dv-tool-desc', title: t.description }, t.description) : null)))
+      null,
+      toolList.length
+        ? [
+            fromLine,
+            gridTable(
+              [
+                { head: 'Name', track: 'minmax(160px, 2fr)', cls: 'at-name', cell: (t: { name: string; description: string }) => [icon('tools'), el('span', { className: 'at-label' }, t.name)], title: (t: { name: string; description: string }) => t.name },
+                { head: 'Description', track: 'minmax(100px, 4fr)', muted: true, wide: true, cell: (t: { name: string; description: string }) => t.description, title: (t: { name: string; description: string }) => t.description },
+                { head: 'Calls', track: '84px', num: true, cell: (t: { name: string; description: string }) => callsText(callsOf(t.name)) },
+              ],
+              toolList,
+              'Tools'
+            ),
+          ]
+        : managed && !info
+          ? el('div', { className: 'dv-empty' }, 'Looking for a session that loaded its tools...')
+          : !info
+            ? el('div', { className: 'dv-empty' }, 'Asking the server for its tools...')
+            : el('div', { className: 'dv-empty' }, off ? 'No tool list while the server is switched off.' : 'No Claude Code session has loaded the tools of this server yet.')
     );
   const instructions = info && info.instructions ? info.instructions : '';
+  // Prompts (prompts/list) and skills (the MCP Skills extension's skills/list): tabs only when the server declared them and listed some.
+  const promptList = info && !info.error ? info.prompts || [] : [];
+  const skillList = info && !info.error ? info.skills || [] : [];
+  const prompts = () =>
+    card(
+      'Prompts',
+      null,
+      gridTable(
+        [
+          { head: 'Name', track: 'minmax(160px, 2fr)', cls: 'at-name', cell: (p: McpPrompt) => [icon('comment-discussion'), el('span', { className: 'at-label' }, p.name)], title: (p: McpPrompt) => p.name },
+          { head: 'Description', track: 'minmax(100px, 4fr)', muted: true, wide: true, cell: (p: McpPrompt) => p.description, title: (p: McpPrompt) => p.description },
+          { head: 'Arguments', track: 'minmax(120px, 2fr)', muted: true, cell: (p: McpPrompt) => p.arguments.map(x => (x.required ? `${x.name} (required)` : x.name)).join(', '), title: (p: McpPrompt) => p.arguments.map(x => (x.required ? `${x.name} (required)` : x.name)).join('\n') },
+        ],
+        promptList.map(p => Object.assign({ context: { 'data-prompt': p.name } }, p)),
+        'Prompts'
+      )
+    );
+  // The server's skills in the Skills page's own table: a row opens the shared skill page, read-only.
+  const skills = () =>
+    card(
+      'Skills',
+      null,
+      assetTable(
+        skillList.map(sk => ({ a: { id: sk.id, scope: a.scope, kind: 'skill', name: sk.name, description: sk.description, file: sk.uri, files: sk.resources ?? [], mtime: 0, remote: { server: a.id, serverName: labelOf(a), uri: sk.uri } }, v: v || state.views[0] })),
+        [],
+        '',
+        'Skills',
+        false,
+        true
+      )
+    );
   askDrawing(a);
   return [
     drawingFigure(a),
     heroCard,
     tabbed(a, [
-      { id: 'tools', label: 'Tools', glyph: 'tools', about: 'Every tool the server offers, with the description Claude reads.', count: info && !info.error ? toolList.length : undefined, body: tools },
+      { id: 'tools', label: 'Tools', glyph: 'tools', about: 'Every tool the server offers, with the description Claude reads.', count: toolList.length || undefined, body: tools },
+      promptList.length ? { id: 'prompts', label: 'Prompts', glyph: 'comment-discussion', about: 'The prompts the server offers (prompts/list): each with its description and arguments.', count: promptList.length, body: prompts } : null,
+      skillList.length ? { id: 'skills', label: 'Skills', glyph: 'mortar-board', about: 'The skills the server serves over MCP (the Skills extension, skills/list): name and description of each.', count: skillList.length, body: skills } : null,
       instructions ? { id: 'instructions', label: 'Server instructions', glyph: 'book', about: 'What the server tells Claude about using its tools.', body: () => card('Server instructions', null, renderMarkdown(instructions).node) } : null,
-      d.body ? { id: 'config', label: 'Config', glyph: 'json', about: 'The entry that registers the server.', body: () => card('Config', null, el('pre', { className: 'md-pre', tabindex: '0' }, el('code', {}, d.body))) } : null,
+      d.body ? { id: 'config', label: 'Config', glyph: 'json', about: 'The entry that registers the server.', body: () => card('Config', el('span', { className: 'dv-card-acts' }, mcpConfigActions(a)), el('pre', { className: 'md-pre', tabindex: '0' }, el('code', {}, d.body))) } : null,
     ]),
   ];
 }
@@ -775,6 +829,9 @@ function pluginView(d: Detail): Child[] {
   const version = a.description.split(' · ')[1] || '';
   // Every render asks how often its elements were used, so the counts fill in from an existing index; open on the tab, it builds one.
   askMore(a, state.detailTabs[a.kind] === 'usage');
+  // The tables' Used column reads the same usage index as the type pages.
+  askTotals('skill');
+  askTotals('agent');
   const toggle = el(
     'label',
     { className: 'dv-switch' },
@@ -789,17 +846,17 @@ function pluginView(d: Detail): Child[] {
     '',
     [a.enabled ? null : el('p', { className: 'dv-desc' }, 'Disabled: none of its skills, agents or servers load. Enable it to see them here.')],
     [market ? fact('Marketplace', market, 'extensions') : null, version ? fact('Version', `v${version}`, 'tag') : null, fact('Enabled', toggle, 'check')].filter((c): c is HTMLElement => !!c),
-    stats('Contains', [tile(String(skills.length), 'Skills', 'mortar-board', 'in every session'), tile(String(agents.length), 'Agents', 'hubot', 'Claude can delegate to'), tile(String(servers.length), 'MCP servers', 'server', 'started with Claude Code')])
+    stats('Contains', [fact('Skills', String(skills.length), 'mortar-board', undefined, '', 'in every session'), fact('Agents', String(agents.length), 'hubot', undefined, '', 'Claude can delegate to'), fact('MCP servers', String(servers.length), 'server', undefined, '', 'started with Claude Code')])
   );
   askDrawing(a);
   return [
     drawingFigure(a),
     heroCard,
     tabbed(a, [
-      { id: 'skills', label: 'Skills', glyph: 'mortar-board', about: 'The skills the plugin adds to every session, with how often each was used.', count: skills.length, live: true, body: () => card('Skills', skills.length, usedRefList(a, skills, a.enabled ? 'No skills.' : 'Enable the plugin to list them.', 'use', refRow)) },
-      { id: 'agents', label: 'Agents', glyph: 'hubot', about: 'The agents the plugin adds, which Claude can delegate to, with how often each was launched.', count: agents.length, live: true, body: () => card('Agents', agents.length, usedRefList(a, agents, a.enabled ? 'No agents.' : 'Enable the plugin to list them.', 'agent', refRow)) },
+      { id: 'skills', label: 'Skills', glyph: 'mortar-board', about: 'The skills the plugin adds to every session, with how often each was used.', count: skills.length, live: true, body: () => card('Skills', null, skills.length ? assetTable(skills, KIND_FACTS.skill, '', 'Skills', false, true) : el('div', { className: 'dv-empty' }, a.enabled ? 'No skills.' : 'Enable the plugin to list them.')) },
+      { id: 'agents', label: 'Agents', glyph: 'hubot', about: 'The agents the plugin adds, which Claude can delegate to, with how often each was launched.', count: agents.length, live: true, body: () => card('Agents', null, agents.length ? assetTable(agents, KIND_FACTS.agent, '', 'Agents', false, true) : el('div', { className: 'dv-empty' }, a.enabled ? 'No agents.' : 'Enable the plugin to list them.')) },
       pluginUsageTab(a, skills, agents),
-      { id: 'servers', label: 'MCP servers', glyph: 'server', about: 'The MCP servers the plugin starts with Claude Code.', count: servers.length, body: () => card('MCP servers', servers.length, refList(servers, 'No MCP servers.')) },
+      { id: 'servers', label: 'MCP servers', glyph: 'server', about: 'The MCP servers the plugin starts with Claude Code.', count: servers.length, body: () => card('MCP servers', null, servers.length ? assetTable(servers, KIND_FACTS.mcp, '', 'MCP servers', false, true) : el('div', { className: 'dv-empty' }, 'No MCP servers.')) },
       modActivityTab(a),
     ]),
   ];
@@ -826,10 +883,8 @@ function codeView(d: Detail, body: string): Child[] {
           el(
             'section',
             { className: 'dv-card dv-doc' },
-            el(
-              'div',
-              { className: 'dv-card-head' },
-              el('span', { className: 'dv-card-title' }, label),
+            cardHead(
+              label,
               el('span', { className: 'dv-count' }, plural(lines(body), 'line')),
               el('span', { className: 'dv-spacer' }),
               d.mode === 'json' || !editable() ? null : el('button', { type: 'button', className: 'link', onclick: () => setMode('edit') }, icon('edit'), 'Edit')

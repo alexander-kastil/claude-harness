@@ -4,6 +4,7 @@ import { app, state, vscode } from './core';
 import { confirmAt } from './confirm';
 import { aiGroup, el, icon, iconBtn, plural } from './dom';
 import { turnRow } from './hunt-chat';
+import { gridTable } from './tables';
 import { hunt, marketOf, repaint, saveNow, saveSoon, splitCards, turnsOf } from './hunt-state';
 
 // A repo copy against the source the plugin is built from: the global copy, or else the first repo copy listed (marked "plugin source").
@@ -142,29 +143,33 @@ function adder(p) {
     .filter(c => !taken.has(`${c.asset.kind}:${c.asset.name}`) && (!q || c.asset.name.toLowerCase().includes(q) || c.description.toLowerCase().includes(q)))
     .sort((a, b) => Number(b.asset.kind === 'skill') - Number(a.asset.kind === 'skill') || a.asset.name.localeCompare(b.asset.name));
   const shown = catalog.slice(0, state.lists.huntCatalog);
+  // The catalog is the shared table: a row adds the skill or agent to the card.
   const list = el(
     'div',
     { className: 'hunt-pick-list' },
-    shown.map(c =>
-      el(
-        'button',
-        {
-          className: 'hunt-pick',
-          title: c.description || undefined,
-          onclick: () => {
-            p.assets.push({ ...structuredClone(c.asset), include: true });
-            hunt.focusAdder = true;
-            saveNow();
-            repaint();
-          },
-        },
-        kindIcon(c.asset.kind),
-        el('span', { className: 'hunt-pick-name' }, c.asset.name),
-        el('span', { className: 'hunt-pick-where' }, c.asset.global ? 'Global' : c.asset.repos[0] ? c.asset.repos[0].repo : ''),
-        el('span', { className: 'hunt-pick-desc' }, c.description)
-      )
-    ),
-    shown.length ? null : el('div', { className: 'empty flush' }, 'Nothing matches.'),
+    shown.length
+      ? gridTable(
+          [
+            { head: 'Name', track: 'minmax(140px, 2fr)', cls: 'at-name', cell: c => [kindIcon(c.asset.kind), el('span', { className: 'at-label' }, c.asset.name)], title: c => c.asset.name },
+            { head: 'Description', track: 'minmax(100px, 4fr)', muted: true, wide: true, cell: c => c.description, title: c => c.description },
+            { head: 'Where', track: 'minmax(80px, 1fr)', muted: true, cell: c => (c.asset.global ? 'Global' : c.asset.repos[0] ? c.asset.repos[0].repo : '') },
+          ],
+          shown.map(c =>
+            Object.assign(
+              {
+                open: () => {
+                  p.assets.push({ ...structuredClone(c.asset), include: true });
+                  hunt.focusAdder = true;
+                  saveNow();
+                  repaint();
+                },
+              },
+              c
+            )
+          ),
+          'Skills and agents'
+        )
+      : el('div', { className: 'empty flush' }, 'Nothing matches.'),
     catalog.length > shown.length ? el('div', { className: 'empty flush' }, `${catalog.length - shown.length} more: narrow the search.`) : null
   );
   return el(

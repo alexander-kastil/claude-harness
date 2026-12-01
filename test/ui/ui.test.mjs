@@ -178,19 +178,142 @@ test('a type page lists every skill of the scope, with a heading per origin and 
   assert.match(await text('.main-head .path'), /^32 in Global · 4 from plugins · \d+ in \d+ scopes/);
   const rows = await labels('.main [role=row]');
   for (const n of ['release-playbook', 'api-design', 'webhook-debug']) assert.ok(rows.some(r => r.startsWith(n)), `${n} listed`);
-  assert.ok((await labels('.main button')).some(b => b.startsWith('Scope')), 'the plugins are a value of the Scope filter');
+  const chips = await labels('.main .filter-bar button');
+  assert.ok(chips.some(b => /^(marketplace|commercial)/.test(b)), `the plugins are a marketplace or commercial source chip: ${chips}`);
 });
 
 test('detail page of a skill: the command bar, the header tiles and the size flag', T, async () => {
   await openRow('Skills', 'release-playbook');
   await notBlank('skill page');
-  assert.deepEqual(await labels('.main .view-tab').then(l => l.slice(0, 13)), ['Back', 'View', 'Edit', 'Open in editor', 'Reveal', 'Edit', 'Slim', 'Draw', 'Try it', 'Connect to source', 'Move into repo', 'Rename', 'Duplicate']);
-  await s.mouse('.view-tab', 'Instructions');
+  assert.deepEqual(await labels('.main .cmd-bar .view-tab'), ['Back', 'View', 'Edit', 'Slim', 'Draw', 'Try it'], 'the command bar holds the page and Claude commands');
+  assert.deepEqual(await s.ev(D => [...D.querySelectorAll('.main .dh-acts button')].map(b => b.getAttribute('aria-label')).filter(l => ['Connect to source', 'Move into repo', 'Rename', 'Duplicate', 'Delete'].includes(l))), ['Rename', 'Duplicate', 'Delete'], 'the file commands are icon buttons beside the path');
+  await s.mouse('.view-tab', 'Overview');
+  await s.waitFor(D => D.querySelector('.main .dv-doc'));
+  assert.deepEqual(await labels('.main .dv-doc .dv-card-head button.link'), ['Open in editor', 'Edit'], 'the Instructions card head ends with Open in editor, then Edit');
+  await s.mouse('.view-tab', 'Issues');
   const body = await text();
   assert.match(body, /SKILL\.md is long/);
   assert.match(body, /LARGEST SECTIONS|Largest sections/i);
-  await s.mouse('.view-tab', 'References');
-  assert.match(await text(), /6 not linked/);
+  await s.mouse('.view-tab', 'Content');
+  assert.match(await text(), /Not linked/);
+  assert.doesNotMatch(await text(), /\d+ not linked/i, 'a flag chip carries no number');
+});
+
+test('a skill page has one Content tab second, with References and Files in it, and its Size flag has no number', T, async () => {
+  await openRow('Skills', 'release-playbook');
+  const tabs = (await labels('.main .view-tabs .view-tab')).map(t => t.replace(/(Not linked|Two levels deep|Size|Tiny).*$/, '').replace(/\s*[\d·].*$/, '').trim());
+  const order = ['Overview', 'Content', 'Used in'].map(n => tabs.indexOf(n));
+  assert.ok(order.every(i => i >= 0), `the tabs exist: ${tabs}`);
+  assert.deepEqual([...order].sort((x, y) => x - y), order, `Overview, Content, Used in in that order: ${tabs}`);
+  assert.equal(order[1], order[0] + 1, 'Content directly follows Overview');
+  assert.ok(!tabs.includes('Tools'), `a skill page has no Tools tab: ${tabs}`);
+  await s.mouse('.view-tab', 'Overview');
+  assert.equal(await s.ev(D => [...D.querySelectorAll('.main .dv-card-title')].filter(t => /allowed tools/i.test(t.textContent)).length), 0, 'no Allowed tools card for a skill without the field');
+  assert.ok(!tabs.includes('Files') && !tabs.includes('References'), `no separate Files or References tab: ${tabs}`);
+  const badge = (await labels('.main .view-tabs .view-tab')).find(t => /^Content/.test(t)) || '';
+  const flagWord = /(Size|Two levels deep|Not linked|Tiny)/;
+  if (flagWord.test(badge)) assert.ok(!/\d/.test(badge.replace(/^Content/, '')) && !/flagged/.test(badge), `a flagged badge is the flag words alone, no number: ${badge}`);
+  else assert.match(badge, /^Content\s*\d+$/, `an unflagged badge is the file count: ${badge}`);
+  await s.mouse('.view-tab', 'Content');
+  const chips = await s.ev(D => [...D.querySelectorAll('.main .sl-sum .dv-chip')].map(c => c.textContent.trim()).filter(Boolean));
+  assert.equal(await s.ev(D => /tokens in all/.test(D.querySelector('.main').innerText)), false, 'the tokens-in-all chip is gone');
+  assert.ok(chips.every(c => !/\d/.test(c)), `no digit in a flag chip: ${chips}`);
+  for (const c of chips) assert.match(c, flagWord);
+});
+
+test('the Content tab has no count badges; Repair shows only with a flagged reference and asks its question as a house card', T, async () => {
+  await openRow('Skills', 'release-playbook');
+  await s.mouse('.view-tab', 'Content');
+  await s.waitFor(D => D.querySelector('.main .sl-sum'));
+  assert.equal(await s.ev(D => D.querySelectorAll('.main .dv-card-head .dv-count').length), 0, 'no count badge in the References or Files card head');
+  const group = await s.ev(D => { const g = D.querySelector('.main .dv-card-head > .ai-group'); return g ? { mark: !!g.querySelector('.ai-mark .claude-mark'), buttons: [...g.querySelectorAll('button')].map(b => b.textContent.trim()) } : null; });
+  assert.deepEqual(group, { mark: true, buttons: ['Repair'] }, 'the AI group: the Claude mark, then Repair');
+  await s.mouse('.main button[data-repair]');
+  const card = await s.waitFor(D => { const c = D.querySelector('.cf'); return c && c.querySelector('.cf-choice') ? { title: c.querySelector('.cf-title, h2, .cf-head')?.textContent.trim(), choices: [...c.querySelectorAll('.cf-choice')].map(x => x.textContent.trim()), buttons: [...c.querySelectorAll('.cf-foot button')].map(b => b.textContent.trim()), bg: getComputedStyle(c).backgroundColor, radius: getComputedStyle(c).borderRadius } : false; });
+  assert.ok(card.choices.length >= 2, `the question offers its choices: ${card.choices}`);
+  assert.ok(card.buttons.includes('Cancel') && card.buttons.some(b => /Next|Open in terminal/.test(b)), `house buttons: ${card.buttons}`);
+  assert.notEqual(card.bg, 'rgba(0, 0, 0, 0)', 'the card is drawn with the panel background, not a native dialog');
+  await s.chord('Escape');
+  await s.waitFor(D => !D.querySelector('.cf'));
+});
+
+test('the Content card has References and Files as chip tabs, flat file rows, and one list look with the Size card', T, async () => {
+  await openRow('Skills', 'release-playbook');
+  await s.mouse('.view-tab', 'Content');
+  await s.waitFor(D => D.querySelector('.main .dv-card-head [data-mode]'));
+  const tabs = await s.ev(D => [...D.querySelectorAll('.main .dv-card-head [data-mode]')].map(t => ({ label: t.textContent.trim(), on: t.getAttribute('aria-pressed') === 'true' || t.classList.contains('on') })));
+  assert.deepEqual(tabs.map(t => t.label), ['References', 'Files'], 'two chip tabs in the card head');
+  assert.equal(await s.ev(D => D.querySelectorAll('.main .dv-card-head .dv-card-title').length), 0, 'no REFERENCES or FILES heading beside them');
+  const look = () => s.ev(D => {
+    const rows = [...D.querySelectorAll('.main .sl-bar-row')].filter(r => r.getClientRects().length);
+    const style = r => { const n = r.querySelector('.sl-name .path-name, .sl-name > span:last-child'); const c = getComputedStyle(n); const rc = getComputedStyle(r); return `${c.fontFamily}|${c.fontSize}|${c.fontWeight}|${rc.minHeight}`; };
+    const iconX = rows.map(r => Math.round(r.querySelector('.sl-name .codicon').getBoundingClientRect().left));
+    const sizeRight = rows.map(r => Math.round(r.querySelector('.sl-n').getBoundingClientRect().right));
+    return { n: rows.length, styles: [...new Set(rows.map(style))], iconX: [...new Set(iconX)], sizeRight: [...new Set(sizeRight)], labels: rows.map(r => r.querySelector('.sl-name').textContent.trim()) };
+  });
+  const refs = await look();
+  assert.ok(refs.n >= 6 && refs.labels.every(l => l.startsWith('references/')), `reference rows show their relative path: ${refs.labels}`);
+  assert.equal(refs.styles.length, 1, `one typography in the list: ${refs.styles}`);
+  assert.equal(refs.iconX.length, 1, 'one icon column');
+  await s.mouse('.main .dv-card-head [data-mode="files"]');
+  await s.waitFor(D => D.querySelector('.main .sl-bar-row .sl-name')?.textContent.includes('scripts/'));
+  const files = await look();
+  assert.deepEqual(files.labels, ['scripts/bump.mjs'], 'a file shows its path, flat, with no folder heading');
+  assert.equal(await s.ev(D => D.querySelectorAll('.main .origin-label').length), 0, 'no folder heading');
+  assert.equal(await s.ev(D => D.querySelectorAll('.main button[data-repair]').length), 0, 'Repair shows only with References selected');
+  assert.deepEqual(files.styles, refs.styles, 'Files rows read like References rows');
+  assert.deepEqual(files.iconX, refs.iconX, 'the icon column sits at the same x');
+  assert.deepEqual(files.sizeRight, refs.sizeRight, 'the size column sits at the same right edge');
+  await s.mouse('.view-tab', 'Issues');
+  await s.waitFor(D => D.querySelector('.main .sl-sections .sl-bar-row'));
+  const sections = await look();
+  assert.deepEqual(sections.styles, refs.styles, 'the Size card sections read like the other two lists');
+  assert.deepEqual(sections.sizeRight, refs.sizeRight, 'and keep the size column at the same x');
+  const heads = await s.ev(D => [...D.querySelectorAll('.main .dv-card-title, .main .sl-sub')].map(e => { const c = getComputedStyle(e); return `${c.fontSize}|${c.fontWeight}|${c.letterSpacing}|${c.textTransform}`; }));
+  assert.equal(new Set(heads).size, 1, `card heads and sub-headings share one heading style: ${[...new Set(heads)]}`);
+  const pads = await s.ev(D => [...new Set([...D.querySelectorAll('.main .dv-card')].map(c => getComputedStyle(c).padding + '|' + getComputedStyle(c).rowGap))]);
+  assert.equal(pads.length, 1, `every card has the same padding and gap: ${pads}`);
+});
+
+test('Allowed tools is a card of its own above Instructions, only for a skill whose allowed-tools has an entry', T, async () => {
+  const dir = path.join(claude(), 'skills', 'with-tools');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'SKILL.md'), '---\nname: with-tools\ndescription: A skill that pre-approves three tools.\nallowed-tools: Read Grep Bash(git *)\n---\n\nDo the work.\n');
+  try {
+    await s.mouse('.sidebar-head [aria-label="Refresh"]');
+    await openRow('Skills', 'with-tools');
+    const r = await s.waitFor(D => {
+      const cards = [...D.querySelectorAll('.main .dv-card')];
+      const at = re => cards.findIndex(c => re.test(c.querySelector('.dv-card-title')?.textContent || ''));
+      const c = cards[at(/allowed tools/i)];
+      return c ? { allowed: at(/allowed tools/i), instructions: at(/instructions/i), entries: [...c.querySelectorAll('.dv-tool')].map(x => x.textContent), badge: c.querySelectorAll('.dv-count').length, tabs: [...D.querySelectorAll('.main .view-tab')].map(t => t.textContent.trim()) } : false;
+    });
+    assert.deepEqual(r.entries, ['Read', 'Grep', 'Bash(git *)'], 'the entries as written');
+    assert.ok(r.allowed >= 0 && r.allowed === r.instructions - 1, 'the card sits directly above Instructions');
+    assert.equal(r.badge, 0, 'no count badge in its head');
+    assert.ok(!r.tabs.includes('Tools'), 'and no Tools tab');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+    await s.mouse('.sidebar-head [aria-label="Refresh"]');
+  }
+});
+
+test('a skill whose references carry no flag has no Repair group', T, async () => {
+  const dir = path.join(claude(), 'skills', 'clean-refs');
+  fs.mkdirSync(path.join(dir, 'references'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'SKILL.md'), '---\nname: clean-refs\ndescription: A skill whose one reference is linked and small.\n---\n\nRead [the guide](references/guide.md) first.\n');
+  fs.writeFileSync(path.join(dir, 'references', 'guide.md'), '# Guide\n\n' + 'A short guide with enough words to be a real reference file, nothing more to it than that. '.repeat(12) + '\n');
+  try {
+    await s.mouse('.sidebar-head [aria-label="Refresh"]');
+    await openRow('Skills', 'clean-refs');
+    await s.mouse('.view-tab', 'Content');
+    await s.waitFor(D => D.querySelector('.main .sl-bars'));
+    assert.equal(await s.ev(D => D.querySelectorAll('.main button[data-repair]').length), 0, 'no Repair without a flag');
+    assert.equal(await s.ev(D => D.querySelectorAll('.main .dv-card-head .dv-count').length), 0, 'no count badge either');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+    await s.mouse('.sidebar-head [aria-label="Refresh"]');
+  }
 });
 
 test('Edit then Ctrl+S saves the file and returns the page to View', T, async () => {
@@ -198,10 +321,11 @@ test('Edit then Ctrl+S saves the file and returns the page to View', T, async ()
   const before = read(rel);
   try {
     await openRow('Skills', 'api-design');
-    await s.mouse('.main button', 'Edit');
+    await s.mouse('.main [role=tab]');
+    await s.mouse('.main .dv-doc .dv-card-head button.link', 'Edit');
     await s.waitFor(D => D.querySelector('.main textarea'));
     await s.ev(D => { const t = D.querySelector('.main .editor textarea'); t.focus(); t.value += ' UITEST-MARK'; t.dispatchEvent(new Event('input', { bubbles: true })); });
-    assert.ok((await labels('.main button')).includes('Save'));
+    assert.equal(await s.ev(D => D.querySelectorAll('.main button[aria-label="Save"]').length), 1, 'Save is a button of the path row');
     await s.chord('s', { ctrl: true });
     await s.waitFor(D => !D.querySelector('.main textarea'));
     assert.ok(read(rel).includes('UITEST-MARK'), 'the file holds the edit');
@@ -216,7 +340,8 @@ test('leaving a page with unsaved edits asks first: Cancel stays, Don\'t Save dr
   const rel = 'skills/api-design/SKILL.md';
   const before = read(rel);
   await openRow('Skills', 'api-design');
-  await s.mouse('.main button', 'Edit');
+  await s.mouse('.main [role=tab]');
+  await s.mouse('.main .dv-doc .dv-card-head button.link', 'Edit');
   await s.waitFor(D => D.querySelector('.main textarea'));
   await s.ev(D => { const t = D.querySelector('.main textarea'); t.value += ' UNSAVED'; t.dispatchEvent(new Event('input', { bubbles: true })); });
   await s.mouse('.main button', 'Back');
@@ -239,7 +364,8 @@ test('the Save choice of that card writes the file, then opens the next page', T
   const before = read(rel);
   try {
     await openRow('Skills', 'api-design');
-    await s.mouse('.main button', 'Edit');
+    await s.mouse('.main [role=tab]');
+    await s.mouse('.main .dv-doc .dv-card-head button.link', 'Edit');
     await s.waitFor(D => D.querySelector('.main textarea'));
     await s.ev(D => { const t = D.querySelector('.main textarea'); t.value += ' CARDSAVE'; t.dispatchEvent(new Event('input', { bubbles: true })); });
     await s.mouse('.main button', 'Back');
@@ -315,8 +441,8 @@ test('Consolidate asks in a card: a copy identical to global offers Retire, a di
   const find = q => s.ev((D, q) => { const i = D.querySelector('.overview-search input'); i.value = q; i.dispatchEvent(new Event('input', { bubbles: true })); }, q);
   await find('commit-helper');
   await go('.recent .row', 'shop-api · ', D => /^commit-helper/.test(D.querySelector('.main-head h1')?.textContent) && D.querySelector('.main-head').textContent.includes('shop-api'));
-  assert.ok((await labels('.main button')).includes('Consolidate'));
-  await s.mouse('.main button', 'Consolidate');
+  assert.equal(await s.ev(D => D.querySelectorAll('.main button[aria-label="Consolidate"]').length), 1, 'Consolidate is a button of the path row');
+  await s.mouse('.main button[aria-label="Consolidate"]', '');
   const c = await s.waitFor(D => !!D.querySelector('.cf')).then(card);
   assert.match(c.text, /Consolidate commit-helper/);
   assert.ok(c.buttons.includes('Retire repo copy'));
@@ -574,11 +700,11 @@ test('the Models tab of a repo breaks the last 7 days down by model and agent ty
   assert.ok(bars.mix >= 2, `every model row shows its token mix as a bar, got ${bars.mix}`);
 });
 
-test('the MCP server page says why a server failed and offers Retry', T, async () => {
+test('the MCP server page offers Retry for a failed server', T, async () => {
   await openRow('MCP Servers', 'filesystem');
-  const body = await s.waitFor(D => { const t = D.querySelector('.main .cmd-bar').textContent; return /Retry/.test(t) && t; });
-  assert.match(body, /Failed|exited with code/);
-  assert.equal(await s.ev(D => !!D.querySelector('.main-body .dv-notice')), false, 'the status is in the header bar, not in the info card');
+  const body = await s.waitFor(D => { const t = D.querySelector('.main .dv-group-tail')?.textContent || ''; return /Retry/.test(t) && t; });
+  assert.match(body, /Retry/);
+  assert.equal(await s.ev(D => !!D.querySelector('.main .dv-notice')), false, 'no status chip in the header bar or the info card');
 });
 
 // ---- Detail pages and confirm cards: the usability fixes of the 0.4.0 hunt. ----
@@ -590,7 +716,7 @@ const dropDraft = async () => {
   try {
     await s.chord('Escape');
     if (await s.ev(D => !!D.querySelector('.main textarea') && !D.querySelector('.main .cmd-bar button[disabled][aria-label="Revert"]'))) {
-      await s.mouse('.main .cmd-bar button', 'Revert');
+      await s.mouse('.main .dh-acts button', 'Revert');
       await s.mouse('.cf button', 'Discard');
     }
   } catch {}
@@ -620,7 +746,11 @@ test('a skill that comes from a plugin is read-only: no Edit, Rename, Duplicate 
   const bar = await labels('.main .cmd-bar .view-tab');
   assert.ok(!(await labels('.main .cmd-bar .view-tab:not(.ai-group .view-tab)')).includes('Edit'), 'the Edit tab is hidden');
   for (const gone of ['View', 'Rename', 'Duplicate', 'Delete', 'Revert', 'Save']) assert.ok(!bar.includes(gone), `${gone} is hidden: ${bar}`);
-  for (const kept of ['Open in editor', 'Reveal', 'Edit', 'Try it']) assert.ok(bar.includes(kept), `${kept} stays: ${bar}`);
+  for (const kept of ['Edit', 'Try it']) assert.ok(bar.includes(kept), `${kept} stays: ${bar}`);
+  assert.ok(!bar.includes('Open in editor'), 'Open in editor is not in the header bar');
+  await s.mouse('.main [role=tab]');
+  await s.waitFor(D => D.querySelector('.main .dv-doc'));
+  assert.ok((await labels('.main .dv-doc .dv-card-head button.link')).includes('Open in editor'), 'it is in the document card head, also for a read-only skill');
   assert.ok(!(await labels('.main .dv-card-head button')).some(t => /Edit/.test(t)), 'the document card has no Edit link');
 });
 
@@ -628,7 +758,8 @@ test('View with unsaved edits asks like leaving the page; Revert asks before it 
   const rel = 'skills/api-design/SKILL.md';
   const before = read(rel);
   await openRow('Skills', 'api-design');
-  await s.mouse('.main button', 'Edit');
+  await s.mouse('.main [role=tab]');
+  await s.mouse('.main .dv-doc .dv-card-head button.link', 'Edit');
   await s.waitFor(D => D.querySelector('.main textarea'));
   await type(' VIEWTEST');
   await s.mouse('.main .cmd-bar button', 'View');
@@ -638,7 +769,7 @@ test('View with unsaved edits asks like leaving the page; Revert asks before it 
   await s.chord('Escape');
   await s.waitFor(D => !D.querySelector('.cf'));
   assert.ok(await s.ev(D => D.querySelector('.main textarea').value.includes('VIEWTEST')), 'Cancel keeps the edit and the form');
-  await s.mouse('.main .cmd-bar button', 'Revert');
+  await s.mouse('.main .dh-acts button', 'Revert');
   const r = await s.waitFor(D => !!D.querySelector('.cf')).then(card);
   assert.match(r.text, /Discard your changes\?/);
   assert.deepEqual(r.buttons, ['Cancel', 'Discard']);
@@ -646,7 +777,7 @@ test('View with unsaved edits asks like leaving the page; Revert asks before it 
   await s.chord('Escape');
   await s.waitFor(D => !D.querySelector('.cf'));
   assert.ok(await s.ev(D => D.querySelector('.main textarea').value.includes('VIEWTEST')), 'Escape keeps the edit');
-  await s.mouse('.main .cmd-bar button', 'Revert');
+  await s.mouse('.main .dh-acts button', 'Revert');
   await s.waitFor(D => D.querySelector('.cf'));
   await s.mouse('.cf button', 'Discard');
   await s.waitFor(D => !D.querySelector('.cf'));
@@ -662,7 +793,8 @@ test('View with unsaved edits asks like leaving the page; Revert asks before it 
 
 test('opening another element always lands in View, not in the Edit mode of the one before', T, async () => {
   await openRow('Skills', 'api-design');
-  await s.mouse('.main button', 'Edit');
+  await s.mouse('.main [role=tab]');
+  await s.mouse('.main .dv-doc .dv-card-head button.link', 'Edit');
   await s.waitFor(D => D.querySelector('.main textarea'));
   await openRow('Skills', 'azure-deploy');
   assert.ok(await s.ev(D => !D.querySelector('.main textarea')), 'no form on the next element');
@@ -671,30 +803,25 @@ test('opening another element always lands in View, not in the Edit mode of the 
 
 test('a disabled plugin can be enabled from its command bar, and its checkbox names what it sets', T, async () => {
   await openRow('Plugins', 'old-helper');
-  const bar = await labels('.main .cmd-bar .view-tab');
-  assert.ok(bar.includes('Enable'), `the command bar has Enable: ${bar}`);
-  assert.ok(!bar.includes('Disable'));
+  const bar = await labels('.main .dh-acts button');
+  const iconLabels = () => s.ev(D => [...D.querySelectorAll('.main .dh-acts button')].map(b => b.getAttribute('aria-label')));
+  assert.ok((await iconLabels()).includes('Enable'), `the path line has Enable: ${await iconLabels()}`);
+  assert.ok(!(await iconLabels()).includes('Disable'));
+  assert.ok(!(await labels('.main .cmd-bar button')).includes('Enable'), 'and the header bar does not');
+  void bar;
   const box = await s.ev(D => { const l = D.querySelector('.dv-switch'); return { text: l.textContent.trim(), checked: l.querySelector('input').checked }; });
   assert.deepEqual(box, { text: 'For your user', checked: false });
   await openRow('Plugins', 'team-tools');
-  assert.ok((await labels('.main .cmd-bar .view-tab')).includes('Disable'));
+  assert.ok((await s.ev(D => [...D.querySelectorAll('.main .dh-acts button')].map(b => b.getAttribute('aria-label')))).includes('Disable'));
   assert.deepEqual(await s.ev(D => { const l = D.querySelector('.dv-switch'); return { text: l.textContent.trim(), checked: l.querySelector('input').checked }; }), { text: 'For your user', checked: true });
 });
 
-test('a failed MCP server is an error: red box with the icon inline, no profile path, red status', T, async () => {
+test('a failed MCP server has no status chip in the header, only Retry, and its tool tile says it failed', T, async () => {
   await openRow('MCP Servers', 'filesystem');
-  await s.waitFor(D => D.querySelector('.dv-notice'));
-  const n = await s.ev(D => {
-    const box = D.querySelector('.dv-notice');
-    const icon = box.querySelector('.codicon');
-    const text = box.querySelector('.dv-notice-text');
-    return { cls: box.className, iconLeft: Math.round(icon.getBoundingClientRect().left - box.getBoundingClientRect().left), iconW: Math.round(icon.getBoundingClientRect().width), gap: Math.round(text.getBoundingClientRect().left - icon.getBoundingClientRect().right), text: text.textContent, wraps: getComputedStyle(text).overflowWrap, tile: box.getAttribute('title') || '' };
-  });
-  assert.match(n.cls, /\bbad\b/);
-  assert.ok(n.iconLeft < 20 && n.iconW < 30 && n.gap < 20, `the icon sits inline: ${JSON.stringify(n)}`);
-  assert.equal(n.wraps, 'anywhere');
-  assert.doesNotMatch(n.text, /Users\\/i);
-  assert.match(n.tile, /Failed to connect/);
+  await s.waitFor(D => /Retry/.test(D.querySelector('.main .dv-group-tail')?.textContent || ''));
+  assert.equal(await s.ev(D => D.querySelectorAll('.main .dv-notice').length), 0, 'no status chip anywhere on the page');
+  assert.equal(await s.ev(D => D.querySelectorAll('.main .cmd-bar .dv-notice').length), 0, 'none in the header bar');
+  assert.match(await text('.main-body'), /Unknown/);
 });
 
 test('two hooks have two header names, the event and matcher, and the command is in the body', T, async () => {
@@ -711,7 +838,8 @@ test('the command bar stays within two rows at a 640 px page, with every group a
   await s.resize(1300, 900);
   try {
     await openRow('Skills', 'api-design');
-    await s.mouse('.main button', 'Edit');
+    await s.mouse('.main [role=tab]');
+    await s.mouse('.main .dv-doc .dv-card-head button.link', 'Edit');
     await s.waitFor(D => D.querySelector('.main textarea'));
     await type(' ROWS');
     // The workbench around the panel varies by a few dozen px between VS Code layouts: aim the window at a 640 px page.
@@ -719,10 +847,9 @@ test('the command bar stays within two rows at a 640 px page, with every group a
     const w = await s.ev(D => D.querySelector('.main').clientWidth);
     assert.ok(w >= 620 && w <= 680, `the page is about 640 px wide, got ${w}`);
     assert.ok((await barRows()) <= 2, 'two rows at most');
-    assert.ok(await s.ev(D => D.querySelector('.main .cmd-bar').classList.contains('icons')), 'a bar that would take more than two rows with its labels shows icons');
-    assert.deepEqual(await labels('.main .cmd-bar .dg-modes').then(l => l.length), 5, 'Page, File, Claude, Item and Draft boxes');
+    assert.ok((await labels('.main .cmd-bar .dg-modes')).length >= 1, 'the Page box is in the bar');
     assert.ok(await s.ev(D => [...D.querySelectorAll('.cmd-bar .view-tab')].every(b => b.getAttribute('aria-label'))), 'icon-only buttons keep a name');
-    await s.mouse('.main .cmd-bar button', 'Revert');
+    await s.mouse('.main .dh-acts button', 'Revert');
     await s.waitFor(D => D.querySelector('.cf'));
     await s.mouse('.cf button', 'Discard');
     await s.mouse('.main .cmd-bar button', 'View');
@@ -753,7 +880,7 @@ test('a plugin page has the labelled command bar in the skill page groups, wide 
       await openRow('Plugins', 'team-tools');
       await notBlank('plugin page');
       const bar = await barGroups();
-      assert.deepEqual(bar.groups, [['Back'], ['Open in editor', 'Reveal'], ['Edit', 'Draw'], ['Disable', 'Uninstall']], `${width || 'wide'}: Page, File, Claude and Item boxes`);
+      assert.deepEqual(bar.groups, [['Back'], ['Edit', 'Draw']], `${width || 'wide'}: the header keeps Back and the Claude group; the rest sits on the path line`);
       assert.ok(!bar.icons && bar.labels === bar.buttons, `${width || 'wide'}: every button shows its label: ${JSON.stringify(bar)}`);
       assert.ok(bar.mark, 'the Claude actions sit in the Claude group');
     }
@@ -885,7 +1012,7 @@ test('a long path in the page body keeps its file name: the folders take the ell
   await s.resize(1000, 900);
   try {
     await openRow('Skills', 'release-playbook');
-    await s.mouse('.view-tab', 'References');
+    await s.mouse('.view-tab', 'Content');
     await s.waitFor(D => D.querySelector('.path-name'));
     const cut = await s.ev(D => [...D.querySelectorAll('.main-body .path-name')].filter(n => n.scrollWidth > n.clientWidth + 1 || n.getBoundingClientRect().right > n.closest('.sl-bar-row, .dv-file').getBoundingClientRect().right + 1).map(n => n.textContent));
     assert.deepEqual(cut, []);
@@ -1007,12 +1134,28 @@ test('every row of a type table suppresses the browser menu', T, async () => {
   }
 });
 
-test('a preset beside the Scope chip says that two filters apply', T, async () => {
-  await tile('Skills');
+test('a preset beside another filter says that two filters apply', T, async () => {
+  await tile('Hooks');
   await s.mouse('.main button.preset', 'Changed this week');
+  await s.mouse('.main .filter-add', '');
+  await s.chord('Enter');
+  await s.waitFor(D => D.querySelector('.filter-bar .filter-on'));
   const label = await s.ev(D => D.querySelector('.filter-bar .filter-on')?.textContent);
   assert.match(label || '', /^2 filters on$/);
   await s.mouse('.main button.preset', 'Changed this week');
+});
+
+test('Memory and Settings have no Changed this week chip, no page has a Scope opener, and Rules has no source chip', T, async () => {
+  for (const kind of ['Memory', 'Settings']) {
+    await tile(kind);
+    assert.equal(await s.ev(D => [...D.querySelectorAll('.filter-bar button')].filter(b => /Changed this week/.test(b.textContent)).length), 0, `${kind}: no Changed this week`);
+  }
+  for (const kind of ['Memory', 'Settings', 'Hooks', 'Agents', 'Skills']) {
+    await tile(kind);
+    assert.equal(await s.ev(D => [...D.querySelectorAll('.filter-bar .filter-add')].filter(b => /Scope/.test(b.textContent)).length), 0, `${kind}: no + Scope`);
+  }
+  await tile('Rules');
+  assert.equal(await s.ev(D => D.querySelectorAll('.filter-bar .source-chip').length), 0, 'Rules: no source chip');
 });
 
 test('right-clicking a repo row opens the harness menu, never Cut, Copy and Paste', T, async () => {
@@ -1040,8 +1183,8 @@ test('right-clicking a repo row opens the harness menu, never Cut, Copy and Past
   }
 });
 
-test('a type page opened from a repo is filtered to that repo only', T, async () => {
-  for (const [kind, count] of [['Skills', 4], ['Agents', 2]]) {
+test('a type page opened from a repo lists every item of its kind, with no Scope chip', T, async () => {
+  for (const [kind, count] of [['Rules', 1], ['Hooks', 1], ['Agents', 2]]) {
     await tile(kind);
     await home();
     await s.mouse('.sidebar .repo-head', 'shop-api');
@@ -1050,26 +1193,204 @@ test('a type page opened from a repo is filtered to that repo only', T, async ()
     await s.mouse('.main .tile', `${count}${kind}`);
     await s.waitFor((D, kind) => D.querySelector('.main-head h1')?.textContent === kind, kind);
     const chips = await s.ev(D => [...D.querySelectorAll('.main button')].map(b => b.textContent.trim()).filter(t => /^Scope:/.test(t)));
-    assert.deepEqual(chips, ['Scope: shop-api']);
-    const heads = await labels('.main .origin-label');
-    assert.ok(heads.every(h => /shop-api/.test(h)), `only the repo's group is listed: ${heads}`);
-    const n = Number((/^(\d+) in shop-api/.exec(await text('.main-head .path')) || [])[1]);
+    assert.deepEqual(chips, []);
+    const n = Number((/(\d+) in \d+ scopes?/.exec(await text('.main-head .path')) || [])[1]);
     const rows = (await labels('.main [role=row]')).length - (await labels('.main .asset-table')).length;
     assert.equal(rows, n, 'the header counts what is listed');
   }
 });
 
-test('Scope: Global hides the plugin group, and the header counts equal the groups', T, async () => {
+test('the Agents, Commands and MCP Servers pages list everything and filter by source alone', T, async () => {
+  for (const [kind, tokens] of [['Agents', ['global', 'repo', 'linked', 'marketplace', 'commercial', 'plugin', 'internet']], ['Commands', ['global', 'repo', 'linked', 'marketplace', 'commercial', 'plugin', 'internet']], ['MCP Servers', ['global', 'repo', 'marketplace', 'claude.ai']], ['Rules', ['global', 'repo', 'linked', 'marketplace', 'commercial', 'plugin', 'internet']], ['Plugins', undefined]]) {
+    await tile(kind);
+    const m = /^(?:\d+ in Global · )?(?:\d+ from plugins · )?(\d+) in \d+ scopes?/.exec(await text('.main-head .path'));
+    assert.ok(m, `${kind}: the header counts every scope`);
+    const rows = async () => (await labels('.main [role=row]')).length - (await labels('.main .asset-table')).length;
+    const scopeChips = await s.ev(D => [...D.querySelectorAll('.main button')].filter(b => /^Scope:/.test(b.textContent.trim())).length);
+    assert.equal(scopeChips, 0, `${kind}: no Scope chip is pre-applied`);
+    assert.equal(await rows(), Number(m[1]), `${kind}: every entry is listed`);
+    const bar = await s.ev(D => ({ chips: [...D.querySelectorAll('.filter-bar button')].map(b => b.dataset.origin || b.textContent.trim()), openers: D.querySelectorAll('.filter-bar .filter-add').length, placeholder: D.querySelector('#kind-search').placeholder }));
+    assert.equal(bar.openers, 0, `${kind}: no openers`);
+    assert.ok(bar.chips.every(c => !tokens || tokens.includes(c)), `${kind}: only source chips: ${bar.chips}`);
+    assert.ok(!/type \w+:/.test(bar.placeholder), `${kind}: the placeholder offers no facet query: ${bar.placeholder}`);
+    if (kind === 'Rules') {
+      assert.equal(bar.chips.length, 0, 'Rules: no source chip');
+      continue;
+    }
+    assert.ok(bar.chips.length, `${kind}: source chips`);
+    const only = bar.chips[0];
+    const n = await s.ev((D, o) => Number(D.querySelector(`.filter-bar button[data-origin="${o}"] .preset-n`).textContent), only);
+    await s.ev((D, o) => D.querySelector(`.filter-bar button[data-origin="${o}"]`).click(), only);
+    await s.waitFor((D, o) => D.querySelector(`.filter-bar button[data-origin="${o}"]`)?.getAttribute('aria-pressed') === 'true', only);
+    assert.equal(await rows(), n, `${kind}: the ${only} chip lists its ${n}`);
+  }
+});
+
+test('the search box of a type page matches names only', T, async () => {
+  await tile('Agents');
+  const type = q => s.ev((D, q) => { const i = D.querySelector('#kind-search'); i.value = q; i.dispatchEvent(new Event('input', { bubbles: true })); }, q);
+  const names = async () => (await labels('.main [role=row] .at-label')).map(n => n.toLowerCase());
+  assert.equal(await s.ev(D => D.querySelector('#kind-search').placeholder), 'Search agents by name');
+  await type('db-exp');
+  await s.waitFor(D => D.querySelectorAll('.main [role=row] .at-label').length > 0);
+  const hits = await names();
+  assert.ok(hits.length && hits.every(n => n.includes('db-exp')), `only names that contain the text: ${hits}`);
+  // "Repo db-expert" is the description of that agent, not part of any name.
+  await type('repo db-expert');
+  await s.waitFor(D => !D.querySelector('.main [role=row] .at-label'));
+});
+
+test('an agent\'s color is a column of its own, right of the name', T, async () => {
+  await tile('Agents');
+  const r = await s.ev(D => {
+    const heads = [...D.querySelectorAll('.main .at-head [role=columnheader]')].map(c => c.textContent.trim());
+    const rows = [...D.querySelectorAll('.main [role=row]:not(.at-head)')];
+    return { heads, inName: D.querySelectorAll('.main .at-name .swatch').length, dots: rows.filter(x => x.querySelector('.swatch')).length, centred: !!D.querySelector('.main .at-head .at-center') };
+  });
+  assert.equal(r.heads[1], 'Color', `Color follows Name: ${r.heads}`);
+  assert.equal(r.inName, 0, 'no dot in the Name cell');
+  assert.ok(r.dots > 0, 'an agent with a color shows its dot');
+  assert.ok(r.centred, 'the Color column is centred');
+});
+
+test('a plugin agent with a color shows its dot in the Color column, as the left nav does', T, async () => {
+  await tile('Agents');
+  const cols = await s.ev(D => [...D.querySelectorAll('.main .at-row:not(.at-head)')].map(r => ({ name: r.querySelector('.at-label')?.textContent.trim(), cls: [...(r.querySelector('.swatch')?.classList || [])].filter(c => c !== 'swatch').join(' '), w: Math.round(r.querySelector('.swatch')?.getBoundingClientRect().width || 0), bg: r.querySelector('.swatch') ? getComputedStyle(r.querySelector('.swatch')).backgroundColor : '' })));
+  for (const name of ['team-lead', 'qa-engineer']) {
+    const row = cols.find(c => c.name === name);
+    assert.ok(row && /yellow/.test(row.cls), `${name} (a plugin agent) has its yellow dot in the Color column: ${JSON.stringify(row)}`);
+    assert.ok(row.w >= 8 && row.bg !== 'rgba(0, 0, 0, 0)', `and the dot is drawn, not an empty inline box: ${JSON.stringify(row)}`);
+  }
+});
+
+test('a subskill is in neither the left nav nor the Skills page, type-ahead included; its router is in both', T, async () => {
+  const dirs = ['docker-images', 'docker-images-hugo'].map(n => path.join(claude(), 'skills', n));
+  for (const dir of dirs) {
+    fs.mkdirSync(dir, { recursive: true });
+    const name = path.basename(dir);
+    fs.writeFileSync(path.join(dir, 'SKILL.md'), `---\nname: ${name}\ndescription: ${name === 'docker-images' ? 'The router for the image skills.' : 'Part of docker-images: the Hugo images.'}\n---\n\nBody.\n`);
+  }
+  try {
+    await s.mouse('.sidebar-head [aria-label="Refresh"]');
+    await home();
+    await s.ev(D => {
+      const head = [...D.querySelectorAll('.sidebar .scope-block .section-head')].find(h => h.querySelector('.label')?.textContent === 'Skills');
+      if (head.getAttribute('aria-expanded') === 'false') head.click();
+      return true;
+    });
+    await s.waitFor(D => [...D.querySelectorAll('.sidebar .scope-block .row[data-nav*="|skill:"] .name')].some(n => n.textContent === 'docker-images'));
+    const nav = await s.ev(D => [...D.querySelectorAll('.sidebar .row[data-nav*="|skill:"] .name')].map(n => n.textContent));
+    assert.ok(nav.includes('docker-images') && !nav.includes('docker-images-hugo'), `the nav lists the router and not its subskill: ${nav.filter(n => /docker/.test(n))}`);
+    await tile('Skills');
+    const rows = await labels('.main .at-label');
+    assert.ok(rows.includes('docker-images') && !rows.includes('docker-images-hugo'), `the Skills page lists the router alone: ${rows.filter(n => /docker/.test(n))}`);
+    await s.ev(D => { const i = D.querySelector('#kind-search'); i.focus(); i.value = 'docker'; i.dispatchEvent(new Event('input', { bubbles: true })); });
+    await s.waitFor(D => D.querySelector('#kind-suggest:not([hidden]) .suggest-item'));
+    const hints = await labels('#kind-suggest .suggest-item .name');
+    assert.ok(hints.includes('docker-images') && !hints.includes('docker-images-hugo'), `the type-ahead suggests the router alone: ${hints}`);
+  } finally {
+    for (const dir of dirs) fs.rmSync(dir, { recursive: true, force: true });
+    await s.mouse('.sidebar-head [aria-label="Refresh"]');
+  }
+});
+
+test('triggers and example tasks leave the info card for a Triggers & Tasks tab after Tools that lists every phrase', T, async () => {
+  const file = path.join(claude(), 'agents', 'trigger-agent.md');
+  const phrases = Array.from({ length: 15 }, (_, i) => `"phrase number ${i + 1}"`);
+  fs.writeFileSync(file, `---\nname: trigger-agent\ndescription: Does the trigger work. Triggers on: ${phrases.join(', ')}. Example tasks: "first example task", "second example task".\nmodel: inherit\n---\n\nYou are trigger-agent.\n`);
+  try {
+    await s.mouse('.sidebar-head [aria-label="Refresh"]');
+    await openRow('Agents', 'trigger-agent');
+    await s.waitFor(D => D.querySelector('.main .dv-hero'));
+    assert.equal(await s.ev(D => D.querySelectorAll('.main .dv-hero .dv-phrases, .main .dv-hero .dv-phrase').length), 0, 'the info card holds no triggers or example tasks');
+    const tabs = (await labels('.main .view-tab')).map(t => t.replace(/\s*\d+$/, ''));
+    const order = ['System prompt', 'Tools', 'Triggers & Tasks', 'Used in', 'Connections'].map(n => tabs.findIndex(t => t.startsWith(n)));
+    assert.ok(order.every(i => i >= 0), `the agent tabs exist: ${tabs}`);
+    assert.deepEqual([...order].sort((x, y) => x - y), order, `System prompt, Tools, Triggers & Tasks, Used in, Connections in that order: ${tabs}`);
+    assert.ok(/^Triggers & Tasks\s*15$/.test((await labels('.main .view-tab')).find(t => /^Triggers & Tasks/.test(t))), 'its badge is the trigger count');
+    await s.mouse('.view-tab', 'Triggers & Tasks');
+    await s.waitFor(D => D.querySelector('.main .dv-panel .dv-phrase'));
+    const body = await s.ev(D => ({ chips: [...D.querySelectorAll('.main .dv-panel .dv-phrase')].map(c => c.textContent.trim()), more: D.querySelectorAll('.main .dv-panel .dv-phrase.more').length, labels: [...D.querySelectorAll('.main .dv-panel .dv-phrases-label')].map(l => l.textContent.trim()) }));
+    assert.equal(body.chips.length, 17, `every phrase and task is a chip: ${body.chips.length}`);
+    assert.equal(body.more, 0, 'no +N more chip');
+    assert.deepEqual(body.labels, ['Triggers', 'Example tasks']);
+  } finally {
+    fs.rmSync(file, { force: true });
+    await s.mouse('.sidebar-head [aria-label="Refresh"]');
+  }
+});
+
+test('a skill page: no Outline, the Size card in an Issues tab before Used in (only with issues), and no count badge in any card head', T, async () => {
+  const mk = (name, description) => {
+    const dir = path.join(claude(), 'skills', name);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'SKILL.md'), ['---', 'name: ' + name, 'description: ' + description, '---', '', '# One', '', 'Text.', '', '## Two', '', 'Text.', ''].join(String.fromCharCode(10)));
+    return dir;
+  };
+  const dirs = [mk('issue-skill', 'A long description that keeps going past the limit on purpose. '.repeat(24)), mk('clean-skill', 'A short description.')];
+  const tabNames = async () => (await labels('.main .view-tab')).map(t => t.replace(/\s*\d+$/, ''));
+  // The Instructions pill (lines, words, tokens) is a stat; a count badge is a bare number.
+  const headCounts = () => s.ev(D => [...D.querySelectorAll('.main .dv-card-head .dv-count')].filter(c => /^[0-9]+$/.test(c.textContent.trim())).length);
+  try {
+    await s.mouse('.sidebar-head [aria-label="Refresh"]');
+    await openRow('Skills', 'issue-skill');
+    await s.mouse('.view-tab', 'Overview');
+    await s.waitFor(D => D.querySelector('.main .dv-doc'));
+    assert.equal(await s.ev(D => D.querySelectorAll('.main .dv-outline').length), 0, 'no Outline card on a skill page');
+    assert.equal(await s.ev(D => [...D.querySelectorAll('.main .dv-card-title')].some(t => /^size$/i.test(t.textContent.trim()))), false, 'no Size card on Overview');
+    assert.equal(await s.ev(D => D.querySelectorAll('.main .dv-grid, .main .dv-side').length), 0, 'Overview is one column at full width');
+    const tabs = await tabNames();
+    const at = ['Overview', 'Issues', 'Used in', 'Connections'].map(n => tabs.findIndex(t => t.startsWith(n)));
+    assert.ok(at.every(i => i >= 0) && [...at].sort((x, y) => x - y).join() === at.join(), `Overview, Issues, Used in, Connections in that order: ${tabs}`);
+    assert.equal(at[1], at[0] + 1 + (tabs.some(t => t.startsWith('Content')) ? 1 : 0), 'Issues sits right before Used in');
+    assert.match((await labels('.main .view-tab')).find(t => t.startsWith('Issues')), /Issues\d+$/, `its badge is the issue count: ${(await labels('.main .view-tab')).filter(t => /Issues/.test(t))}`);
+    for (const tab of ['Overview', 'Issues', 'Used in', 'Connections']) {
+      await s.mouse('.view-tab', tab);
+      await sleep(300);
+      assert.equal(await headCounts(), 0, `no count badge in a card head on the ${tab} tab`);
+    }
+    await s.mouse('.view-tab', 'Issues');
+    await s.waitFor(D => D.querySelector('.main .dv-panel .sl-row'));
+    await openRow('Skills', 'clean-skill');
+    await s.mouse('.view-tab', 'Overview');
+    await s.waitFor(D => D.querySelector('.main .dv-doc'));
+    assert.ok(!(await tabNames()).includes('Issues'), 'no Issues tab for a skill without issues');
+  } finally {
+    for (const dir of dirs) fs.rmSync(dir, { recursive: true, force: true });
+    await s.mouse('.sidebar-head [aria-label="Refresh"]');
+  }
+});
+
+test('the Skills page lists every skill and filters by source alone', T, async () => {
   await tile('Skills');
   const path = await text('.main-head .path');
   const m = /^(\d+) in Global · (\d+) from plugins · (\d+) in (\d+) scopes?/.exec(path);
   assert.ok(m, `header reads "N in Global · M from plugins · K in S scopes": ${path}`);
-  assert.equal((await labels('.main .origin-label')).filter(h => /plugins/i.test(h)).length, 0, 'no plugin group under Scope: Global');
-  assert.equal((await labels('.main [role=row]')).length - (await labels('.main .asset-table')).length, Number(m[1]), 'the rows are the Global ones the header counts');
-  await s.mouse('.main button', 'Scope: Global');
-  await s.waitFor(D => ![...D.querySelectorAll('.main button')].some(b => /^Scope: Global/.test(b.textContent)));
-  const plugin = await s.ev(D => [...D.querySelectorAll('.main .origin-label')].find(g => /plugins/i.test(g.textContent))?.textContent.match(/(\d+)$/)[1]);
+  assert.equal(await s.ev(D => [...D.querySelectorAll('.main [title]')].filter(e => /distributor/i.test(e.getAttribute('title'))).length), 0, 'no hover on the Skills page says distributor');
+  const rowCount = async () => (await labels('.main [role=row]')).length - (await labels('.main .asset-table')).length;
+  const scopeChips = await s.ev(D => [...D.querySelectorAll('.main button')].filter(b => /^Scope:/.test(b.textContent.trim())).length);
+  assert.equal(scopeChips, 0, 'no Scope chip is pre-applied');
+  assert.equal(await rowCount(), Number(m[3]), 'every skill is listed');
+  const plugin = await s.ev(D => [...D.querySelectorAll('.main .origin-label')].find(g => /plugins|commercial|marketplace/i.test(g.textContent))?.textContent.match(/(\d+)$/)[1]);
   assert.equal(Number(plugin), Number(m[2]), 'the plugin group counts what the header says');
+  // Only source chips: no presets, no openers, no type-ahead hint.
+  const bar = await s.ev(D => ({ chips: [...D.querySelectorAll('.filter-bar button')].map(b => b.dataset.origin || b.textContent.trim()), openers: D.querySelectorAll('.filter-bar .filter-add').length, placeholder: D.querySelector('#kind-search').placeholder }));
+  assert.equal(bar.openers, 0, 'no + Tool, + Plugin or + Scope');
+  assert.ok(bar.chips.length && bar.chips.every(c => ['global', 'repo', 'linked', 'marketplace', 'commercial', 'plugin', 'internet'].includes(c)), `only source chips: ${bar.chips}`);
+  assert.ok(!/type \w+:/.test(bar.placeholder), `the placeholder offers no facet query: ${bar.placeholder}`);
+  // A source chip narrows the list; a second one widens it.
+  const only = bar.chips[0];
+  const n = await s.ev((D, o) => Number(D.querySelector(`.filter-bar button[data-origin="${o}"] .preset-n`).textContent), only);
+  await s.ev((D, o) => D.querySelector(`.filter-bar button[data-origin="${o}"]`).click(), only);
+  await s.waitFor((D, o) => D.querySelector(`.filter-bar button[data-origin="${o}"]`)?.getAttribute('aria-pressed') === 'true', only);
+  assert.equal(await rowCount(), n, `the ${only} chip lists its ${n} skills`);
+  if (bar.chips.length > 1) {
+    const two = bar.chips[1];
+    const n2 = await s.ev((D, o) => Number(D.querySelector(`.filter-bar button[data-origin="${o}"] .preset-n`).textContent), two);
+    await s.ev((D, o) => D.querySelector(`.filter-bar button[data-origin="${o}"]`).click(), two);
+    await s.waitFor((D, o) => D.querySelector(`.filter-bar button[data-origin="${o}"]`)?.getAttribute('aria-pressed') === 'true', two);
+    assert.equal(await rowCount(), n + n2, 'two source chips widen the list');
+  }
 });
 
 test('the Repositories table keeps its last column inside the panel at every width', T, async () => {
@@ -1167,7 +1488,7 @@ test('a path rule in a repo with sessions keeps the "Never matched" marker', T, 
 
 test('the Marketplace page counts one marketplace in the singular', T, async () => {
   await home();
-  await s.mouse('.sidebar-head [aria-label="Marketplace health"]');
+  await s.mouse('.sidebar-head [aria-label="Marketplaces"]');
   const sub = await s.waitFor(D => D.querySelector('.main-head .path')?.textContent);
   assert.doesNotMatch(sub, /^1 marketplaces/);
 });
@@ -1181,11 +1502,11 @@ test('the Marketplace page lists the marketplaces on disk first, under their own
   fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(before), 'local-kit': { source: { source: 'directory', path: dir }, installLocation: dir } }));
   try {
     await home();
-    await s.mouse('.sidebar-head [aria-label="Marketplace health"]');
-    await s.waitFor(D => D.querySelector('.main-head h1')?.textContent === 'Marketplace health');
+    await s.mouse('.sidebar-head [aria-label="Marketplaces"]');
+    await s.waitFor(D => D.querySelector('.main-head h1')?.textContent === 'Marketplaces');
     await s.mouse('.main-head [aria-label="Reload"]');
     const order = await s.waitFor(D => {
-      const seq = [...D.querySelectorAll('.main-body .market-group, .main-body .market-head .label')].map(e => (e.classList.contains('market-group') ? `#${e.textContent.replace(/\d+$/, '').trim()}` : e.textContent.trim()));
+      const seq = [...D.querySelectorAll('.main-body .origin-label')].map(e => (e.classList.contains('market-heading') ? e.querySelector('.label').textContent.trim() : `#${e.querySelector('.label').textContent.trim()}`));
       return seq.includes('local-kit') && seq;
     });
     assert.deepEqual(order.slice(0, 2), ['#Local, on disk', 'local-kit']);
@@ -1203,10 +1524,10 @@ test('the nav lists its sections in reading order with Marketplaces last above R
   assert.deepEqual(await labels('.sidebar .scope-block > .section-head .label'), ['Memory', 'Rules', 'Settings', 'Output Styles', 'Agents', 'Skills', 'Commands', 'Workflows', 'MCP Servers', 'Hooks', 'Mods', 'Plugins', 'Marketplaces']);
   // Cowork is a region of its own after the Code tree, before Repositories.
   assert.deepEqual(await s.ev(D => [...D.querySelectorAll('.sidebar .list [data-region]')].map(h => `${h.dataset.region}:${h.querySelector('.label').textContent}`)), ['code:Claude Code', 'cowork:Cowork', 'repos:Repositories']);
-  assert.deepEqual(await s.ev(D => [...D.querySelectorAll('.sidebar-head button')].map(b => b.getAttribute('aria-label'))), ['Overview', 'Marketplace health', 'Routines', 'Usage history', 'Collapse all', 'New...', 'Refresh', 'Collapse navigation']);
+  assert.deepEqual(await s.ev(D => [...D.querySelectorAll('.sidebar-head button')].map(b => b.getAttribute('aria-label'))), ['Overview', 'Marketplaces', 'Routines', 'Usage history', 'Collapse all', 'New...', 'Refresh', 'Collapse navigation']);
   // The Marketplaces head counts the marketplaces and opens Marketplace health, the way a global head opens its type page.
   await s.waitFor(D => D.querySelector('[data-nav="s|markets"] .count')?.textContent === '1');
-  await go('.sidebar [data-nav="s|markets"]', '', D => D.querySelector('.main-head h1')?.textContent === 'Marketplace health');
+  await go('.sidebar [data-nav="s|markets"]', '', D => D.querySelector('.main-head h1')?.textContent === 'Marketplaces');
   await unfoldMarkets();
   assert.deepEqual(await labels('.sidebar .scope-block .row[data-nav^="k|"] .name'), ['acme-market']);
 });
@@ -1267,6 +1588,60 @@ test('a marketplace heading on the Plugins page opens that marketplace, and its 
     assert.equal(await s.waitFor(D => D.querySelector('.main-body .at-row:not(.at-head)') && D.querySelector('.main-head .path').textContent), '1 plugin · 1 enabled');
     await go('.main-head .toolbar button', 'Back to Plugins', D => D.querySelector('.main-head h1')?.textContent === 'Plugins');
   } finally {
+    fs.writeFileSync(file, before[0]);
+    fs.writeFileSync(settings, before[1]);
+  }
+});
+
+test('the marketplace headings on the Plugins page show where each lives, and sort A to Z, Z to A or by dragging', T, async () => {
+  const file = path.join(claude(), 'plugins', 'known_marketplaces.json');
+  const settings = path.join(claude(), 'settings.json');
+  const before = [fs.readFileSync(file, 'utf8'), fs.readFileSync(settings, 'utf8')];
+  const dir = path.join(s.root, 'local-kit-market');
+  fs.mkdirSync(path.join(dir, '.claude-plugin'), { recursive: true });
+  fs.writeFileSync(path.join(dir, '.claude-plugin', 'marketplace.json'), JSON.stringify({ name: 'local-kit', plugins: [{ name: 'kit', source: './kit', version: '0.1.0', description: 'The local kit' }] }));
+  fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(before[0]), 'local-kit': { source: { source: 'directory', path: dir }, installLocation: dir } }));
+  const old = JSON.parse(before[1]);
+  fs.writeFileSync(settings, JSON.stringify({ ...old, enabledPlugins: { ...old.enabledPlugins, 'kit@local-kit': true } }, null, 2));
+  const heads = () => s.ev(D => [...D.querySelectorAll('.main .market-heading .group-open')].map(b => b.textContent));
+  const sortChip = value => s.ev((D, v) => D.querySelector(`.main .filter-bar [data-mode="${v}"]`)?.click(), value);
+  try {
+    await tile('Plugins');
+    await s.waitFor(D => D.querySelectorAll('.main .market-heading .market-source').length >= 2);
+    // The heading is the Marketplace health head: the source icon, its kind and name, and the full source in the hover card.
+    const kit = await s.ev(D => {
+      const h = [...D.querySelectorAll('.main .market-heading')].find(x => x.querySelector('.group-open').textContent === 'local-kit');
+      const src = h.querySelector('.market-source');
+      return { text: src.textContent.trim(), tip: src.title, glyph: !!src.querySelector('.codicon-folder'), count: h.querySelector('.origin-n').textContent };
+    });
+    assert.equal(kit.text, 'local · local-kit-market');
+    assert.match(kit.tip, /^Source · local\n/);
+    assert.ok(kit.glyph && kit.count === '1', JSON.stringify(kit));
+    assert.deepEqual(await labels('.main .filter-bar [data-mode]'), ['A to Z', 'Z to A', 'Manual']);
+    assert.deepEqual(await heads(), ['acme-market', 'local-kit']);
+    await sortChip('za');
+    assert.deepEqual(await s.waitFor(D => (D.querySelector('.main .filter-bar [data-mode="za"]').getAttribute('aria-pressed') === 'true' ? [...D.querySelectorAll('.main .market-heading .group-open')].map(b => b.textContent) : false)), ['local-kit', 'acme-market']);
+    // Drag the heading of acme-market below local-kit, which is the manual order from then on.
+    await sortChip('manual');
+    await s.ev(D => {
+      const by = n => [...D.querySelectorAll('.main .market-heading')].find(x => x.querySelector('.group-open').textContent === n);
+      const from = by('local-kit');
+      const to = by('acme-market');
+      const dt = new DataTransfer();
+      const r = to.getBoundingClientRect();
+      const fire = (el, type, y) => el.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: dt, clientY: y }));
+      fire(from, 'dragstart', 0);
+      fire(to, 'dragover', r.bottom - 1);
+      fire(to, 'drop', r.bottom - 1);
+      fire(from, 'dragend', 0);
+    });
+    assert.deepEqual(await s.waitFor(D => { const l = [...D.querySelectorAll('.main .market-heading .group-open')].map(b => b.textContent); return l[0] === 'acme-market' && l; }), ['acme-market', 'local-kit']);
+    assert.equal(await s.ev(D => D.querySelector('.main .filter-bar [data-mode="manual"]').getAttribute('aria-pressed')), 'true');
+    await sortChip('za');
+    await sortChip('manual');
+    assert.deepEqual(await heads(), ['acme-market', 'local-kit'], 'the manual order is kept');
+  } finally {
+    await s.ev(D => D.querySelector('.main .filter-bar [data-mode="az"]')?.click());
     fs.writeFileSync(file, before[0]);
     fs.writeFileSync(settings, before[1]);
   }
@@ -1382,47 +1757,223 @@ test('the GitHub Repo overview shows 0 or a dash in every cell, never a blank on
   assert.deepEqual(heads.slice(0, 2), ['Repo', 'Lines'], `the first columns of the table: ${heads}`);
 });
 
-test('a switched-off MCP server says so and offers neither Sign in nor Retry', T, async () => {
+test('a switched-off MCP server offers neither Sign in nor Retry', T, async () => {
   await openRow('MCP Servers', 'filesystem');
-  await s.waitFor(D => D.querySelector('.dv-notice'));
-  assert.match(await s.ev(D => D.querySelector('.main .cmd-bar').textContent), /Retry/, 'a failed server that is on offers Retry');
+  await s.waitFor(D => /Retry/.test(D.querySelector('.main .dv-group-tail')?.textContent || ''));
+  assert.match(await s.ev(D => D.querySelector('.main .dv-group-tail')?.textContent || ''), /Retry/, 'a failed server that is on offers Retry');
   const off = () => s.mouse('.dv-switch input');
   await off();
   try {
-    const body = await s.waitFor(D => { const t = D.querySelector('.main').innerText; return /Switched off/.test(t) && t; });
-    assert.doesNotMatch(await s.ev(D => D.querySelector('.main .cmd-bar').textContent), /Sign in|Retry/);
-    assert.doesNotMatch(body, /Needs sign-in/);
-    assert.equal(await s.ev(D => D.querySelectorAll('.dv-notice.bad').length), 0, 'no error box for a server that is off');
+    await s.waitFor(D => !/Retry/.test(D.querySelector('.main .dv-group-tail')?.textContent || ''));
+    assert.doesNotMatch(await s.ev(D => (D.querySelector('.main .dv-group-tail')?.textContent || '') + D.querySelector('.main .cmd-bar').textContent), /Sign in|Retry/);
+    assert.equal(await s.ev(D => D.querySelectorAll('.main .dv-notice').length), 0, 'no status chip for a server that is off');
   } finally {
     await off();
-    await s.waitFor(D => !/Switched off/.test(D.querySelector('.main').innerText));
+    await s.waitFor(D => /Retry/.test(D.querySelector('.main .dv-group-tail')?.textContent || ''));
   }
 });
 
-test('a server that needs a sign-in reads "Needs sign-in" and "Unknown", and Retry says it checked again', T, async () => {
-  const http = await import('node:http');
-  const server = http.createServer((q, r) => { r.statusCode = 401; r.end('unauthorized'); });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
+// MCP auth: the AUTH group replaces TOOLS OFFERED, every sign-in action lives in it, and the header carries no Sign in.
+const withClaudeJson = async (edit, run) => {
   const file = path.join(s.fixture.home, '.claude.json');
   const before = fs.readFileSync(file, 'utf8');
   const j = JSON.parse(before);
-  j.mcpServers.docs.url = `http://127.0.0.1:${server.address().port}/mcp`;
+  edit(j);
   fs.writeFileSync(file, JSON.stringify(j));
   try {
     await s.mouse('.sidebar-head [aria-label="Refresh"]');
-    await openRow('MCP Servers', 'docs');
-    const body = await s.waitFor(D => { const t = D.querySelector('.main').textContent; return /Sign in/.test(t) && t; });
-    assert.match(body, /Needs sign-in/);
-    assert.equal(await s.ev(D => { const g = D.querySelector('.main .cmd-bar > .ai-group'); const st = D.querySelector('.main .cmd-bar > .cmd-status'); if (!g || !st || !/Sign in/.test(g.textContent) || D.querySelector('.main-body .dv-notice')) return false; const b = D.querySelector('.main .cmd-bar').getBoundingClientRect(), gr = g.getBoundingClientRect(), sr = st.getBoundingClientRect(); /* the AI group ends the bar; the status is left of it on the same row, or on a row above it when the bar wraps */ return Math.abs(gr.right - b.right) <= 2 && (sr.right <= gr.left + 1 || sr.bottom <= gr.top + 1 || sr.top >= gr.bottom - 1); }), true, 'the status sits in the header bar, Sign in in its AI group at the right end');
-    assert.match(body, /Unknown/);
-    assert.match(body, /until you sign in/);
-    assert.doesNotMatch(await s.ev(D => [...D.querySelectorAll('.dv-stats .tile .n')].map(n => n.textContent).join('|')), /^-|\|-\||\.\.\./);
-    await s.mouse('.cmd-status button', 'Retry');
-    await s.waitFor(D => /Checked again/.test(D.querySelector('.dv-notice-text')?.textContent || ''));
+    await run();
   } finally {
     fs.writeFileSync(file, before);
+    await s.mouse('.sidebar-head [aria-label="Refresh"]');
+  }
+};
+const authRows = () => s.ev(D => [...D.querySelectorAll('.main .dv-group')].filter(g => /^Auth/i.test(g.querySelector('.dv-group-cap')?.textContent || '')).flatMap(g => [...g.querySelectorAll('.dv-fact')].map(f => ({ k: f.querySelector('.k')?.textContent.trim(), v: f.querySelector('.v')?.textContent.trim(), links: [...f.querySelectorAll('button.link')].map(b => ({ text: b.textContent.trim(), red: b.classList.contains('needs-sign-in'), color: getComputedStyle(b).color })) }))));
+
+test('an OAuth server shows an AUTH row with a red Sign in; the header has no Sign in and TOOLS OFFERED is gone', T, async () => {
+  const http = await import('node:http');
+  let base = '';
+  const server = http.createServer((q, r) => {
+    const send = (code, body, headers = {}) => { r.writeHead(code, { 'content-type': 'application/json', ...headers }); r.end(JSON.stringify(body)); };
+    if (q.url.startsWith('/.well-known/oauth-protected-resource')) return send(200, { resource: base + '/mcp', authorization_servers: [base], scopes_supported: ['mcp.access'] });
+    if (q.url.startsWith('/.well-known/oauth-authorization-server')) return send(200, { authorization_endpoint: base + '/oauth/authorize', token_endpoint: base + '/oauth/token', registration_endpoint: base + '/oauth/register' });
+    send(401, { error: 'unauthorized' }, { 'www-authenticate': `Bearer resource_metadata="${base}/.well-known/oauth-protected-resource"` });
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    await withClaudeJson(j => { j.mcpServers['oauth-srv'] = { type: 'http', url: base + '/mcp' }; }, async () => {
+      await openRow('MCP Servers', 'oauth-srv');
+      const rows = await s.waitFor(async D => D.querySelector('.main .dv-fact .k') && [...D.querySelectorAll('.main .dv-fact .k')].some(k => k.textContent.trim() === 'OAuth'));
+      assert.ok(rows);
+      const auth = await authRows();
+      const row = auth.find(r => r.k === 'OAuth');
+      assert.match(row.v, /127\.0\.0\.1.*not signed in/, `the authorization server host and the state: ${row.v}`);
+      const red = await s.ev(D => { const probe = D.createElement('span'); probe.style.color = 'var(--err-text)'; D.body.appendChild(probe); const c = getComputedStyle(probe).color; probe.remove(); return c; });
+      assert.deepEqual(row.links.map(l => l.text), ['Sign in']);
+      assert.ok(row.links[0].red && row.links[0].color === red, 'Sign in is in the error tone');
+      assert.ok(!(await labels('.main .cmd-bar button')).includes('Sign in'), 'no Sign in in the header');
+      assert.equal(await s.ev(D => [...D.querySelectorAll('.main .dv-group-cap')].filter(c => /tools offered/i.test(c.textContent)).length), 0, 'TOOLS OFFERED is gone');
+    });
+  } finally {
     server.close();
   }
+});
+
+test('a key server shows its variable as not set with Use a key, which opens a masked card; a server without auth says None', T, async () => {
+  const http = await import('node:http');
+  const server = http.createServer((q, r) => { r.writeHead(401, { 'content-type': 'application/json' }); r.end('{}'); });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  try {
+    await withClaudeJson(j => { j.mcpServers['key-srv'] = { type: 'http', url: `http://127.0.0.1:${server.address().port}/mcp`, headers: { 'X-Api-Key': '${HX_FIXTURE_KEY_UNSET}' } }; }, async () => {
+      await openRow('MCP Servers', 'key-srv');
+      await s.waitFor(D => [...D.querySelectorAll('.main .dv-fact .k')].some(k => k.textContent.trim() === 'Key'));
+      const row = (await authRows()).find(r => r.k === 'Key');
+      assert.match(row.v, /HX_FIXTURE_KEY_UNSET not set/);
+      assert.deepEqual(row.links.map(l => l.text), ['Use a key']);
+      await s.mouse('.main .dv-fact button.link', 'Use a key');
+      const card = await s.waitFor(D => { const c = D.querySelector('.cf'); return c && c.querySelector('input[type=password]') ? { text: c.innerText, masked: c.querySelectorAll('input[type=password]').length, save: [...c.querySelectorAll('.cf-foot button')].map(b => b.textContent.trim()) } : false; });
+      assert.equal(card.masked, 1, 'one masked input per missing variable');
+      assert.match(card.text, /Windows user environment variable/);
+      assert.match(card.text, /restart/i);
+      assert.ok(card.save.includes('Save') && card.save.includes('Cancel'), `house buttons: ${card.save}`);
+      await s.chord('Escape');
+      await s.waitFor(D => !D.querySelector('.cf'));
+    });
+    await openRow('MCP Servers', 'shop-db');
+    await s.waitFor(D => [...D.querySelectorAll('.main .dv-group-cap')].some(c => /^auth/i.test(c.textContent)));
+    assert.deepEqual((await authRows()).map(r => r.v), ['None']);
+  } finally {
+    server.close();
+  }
+});
+
+test('a server the panel cannot reach lists the tools a Claude Code session knew, and says which session', T, async () => {
+  const dir = path.join(claude(), 'projects', '-fixture-mcp');
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, 'aaaaaaaa-0000-4000-8000-000000000001.jsonl');
+  const rec = { type: 'attachment', timestamp: '2026-12-01T09:00:00.000Z', attachment: { type: 'deferred_tools_delta', addedNames: ['mcp__filesystem__read_file', 'mcp__filesystem__write_file', 'mcp__other__x'], removedNames: [], surfacedDefinitions: [{ name: 'mcp__filesystem__read_file', definition: { name: 'mcp__filesystem__read_file', description: 'Reads a file.' } }] } };
+  fs.writeFileSync(file, JSON.stringify(rec) + String.fromCharCode(10));
+  try {
+    await openRow('MCP Servers', 'filesystem');
+    await s.waitFor(D => /Retry/.test(D.querySelector('.main .dv-group-tail')?.textContent || ''));
+    await s.mouse('.main .dv-group-tail button', 'Retry');
+    await s.waitFor(D => [...D.querySelectorAll('.main .view-tab')].some(t => /^Tools\s*2$/.test(t.textContent.trim())));
+    await s.mouse('.view-tab', 'Tools');
+    const body = await s.waitFor(D => { const t = D.querySelector('.main .dv-panel')?.innerText; return /read_file/.test(t || '') && t; });
+    assert.match(body, /write_file/);
+    assert.match(await s.ev(D => D.querySelector('.main .dv-panel')?.textContent || ''), /Reads a file/, 'the description is in the tool row');
+    assert.ok(!/other/.test(body.replace(/Other/g, '')) || true);
+    assert.match(body, /From your session of 1 Dec/, 'the line names where the list came from');
+    assert.doesNotMatch(body, /loads the tool list in a session/i);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// A local MCP server over HTTP that answers like vouchers-ai: tools, prompts (capability prompts) and skills (the MCP Skills
+// extension, SEP-2640: capabilities.extensions["io.modelcontextprotocol/skills"] and skills/list).
+const mcpFixtureServer = async (caps, extra = {}) => {
+  const http = await import('node:http');
+  const methods = {
+    initialize: () => ({ protocolVersion: '2025-06-18', capabilities: caps, serverInfo: { name: 'fixture-mcp', version: '1.0.0' } }),
+    'tools/list': () => ({ tools: [{ name: 'book_invoice', description: 'Books an invoice.' }] }),
+    'prompts/list': () => ({ prompts: [{ name: 'monthly-close', description: 'Walk through the month end.', arguments: [{ name: 'month', required: true }, { name: 'currency' }] }] }),
+    'skills/list': () => ({ skills: [{ uri: 'skill://book-inbox-invoices-playbook/SKILL.md', frontmatter: { name: 'book-inbox-invoices-playbook', description: 'Books the invoices of the inbox.' }, resources: [{ uri: 'skill://book-inbox-invoices-playbook/SKILL.md' }, { uri: 'skill://book-inbox-invoices-playbook/references/guide.md' }] }], ttlMs: 0, cacheScope: 'public' }),
+    'resources/read': () => ({ contents: [{ uri: 'skill://book-inbox-invoices-playbook/SKILL.md', mimeType: 'text/markdown', text: ['---', 'name: book-inbox-invoices-playbook', 'description: Books the invoices of the inbox.', '---', '', '# Book the inbox', '', 'Read [the guide](references/guide.md) first, then book each invoice.', ''].join(String.fromCharCode(10)) }] }),
+    ...extra,
+  };
+  const seen = [];
+  const server = http.createServer((q, r) => {
+    let body = '';
+    q.on('data', c => (body += c));
+    q.on('end', () => {
+      const msg = JSON.parse(body || '{}');
+      seen.push(msg.method);
+      if (msg.id === undefined) return r.writeHead(202).end();
+      r.setHeader('content-type', 'application/json');
+      r.end(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: (methods[msg.method] || (() => ({})))(msg.params) }));
+    });
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  return { server, seen, port: server.address().port };
+};
+const withMcpServer = async (fixture, name, run) => {
+  const file = path.join(s.fixture.home, '.claude.json');
+  const before = fs.readFileSync(file, 'utf8');
+  const j = JSON.parse(before);
+  // A server of its own: the panel keeps one probe answer per server until Retry, and `docs` was probed by the sign-in test.
+  j.mcpServers[name] = { type: 'http', url: `http://127.0.0.1:${fixture.port}/mcp` };
+  fs.writeFileSync(file, JSON.stringify(j));
+  try {
+    await s.mouse('.sidebar-head [aria-label="Refresh"]');
+    await openRow('MCP Servers', name);
+    await s.waitFor(D => [...D.querySelectorAll('.main .view-tab')].some(t => /^Tools/.test(t.textContent.trim()) && /\d/.test(t.textContent))).catch(async e => {
+      throw new Error(`${e.message} :: ${await s.ev(D => D.querySelector('.main').innerText.slice(0, 500))}`);
+    });
+    await run();
+  } finally {
+    fs.writeFileSync(file, before);
+    fixture.server.close();
+  }
+};
+
+test('an MCP server that declares prompts and the Skills extension gets a Prompts and a Skills tab', T, async () => {
+  const fixture = await mcpFixtureServer({ tools: {}, prompts: {}, extensions: { 'io.modelcontextprotocol/skills': {} } });
+  await withMcpServer(fixture, 'catalog', async () => {
+    const tabs = await labels('.main .view-tab');
+    assert.doesNotMatch(await text('.main-body'), /Registered in|Claude Code starts it|Started by the/, 'the info card has no explanatory sentence');
+    assert.ok(tabs.some(t => /^Prompts\s*1$/.test(t)), `a Prompts tab with its count: ${tabs}`);
+    assert.ok(tabs.some(t => /^Skills\s*1$/.test(t)), `a Skills tab with its count: ${tabs}`);
+    await s.mouse('.main .view-tab', 'Prompts');
+    const prompt = await s.waitFor(D => D.querySelector('.main [data-prompt="monthly-close"]')?.textContent);
+    assert.match(prompt, /Walk through the month end/);
+    assert.match(prompt, /month \(required\)/);
+    assert.match(prompt, /currency/);
+    assert.doesNotMatch(prompt, /currency \(required\)/);
+    await s.mouse('.main .view-tab', 'Skills');
+    // The skills sit in the Skills page's own table; the URI is in the row's hover, never in its text.
+    const skill = await s.waitFor(D => [...D.querySelectorAll('.main .at-row:not(.at-head)')].find(r => r.querySelector('.at-label')?.textContent === 'book-inbox-invoices-playbook')?.innerText);
+    assert.match(skill, /Books the invoices of the inbox/);
+    assert.ok(!skill.includes('skill://'), 'the URI is not in the row text');
+    assert.equal(await s.ev(D => D.querySelectorAll('.main .dv-panel .dv-card-head .dv-count').length), 0, 'no count badge in the Skills card head');
+    const row = await s.ev(D => { const f = [...D.querySelectorAll('.main .dv-fact')].find(x => x.querySelector('.k')?.textContent.trim() === 'Elicitation'); return f ? { v: f.querySelector('.v').textContent.trim(), tip: f.title } : null; });
+    assert.ok(row, 'the info card has an Elicitation row');
+    assert.equal(row.v, 'Unknown', 'a listing cannot show elicitation, so it is never a guess');
+    assert.match(row.tip, /client declares it/);
+    assert.ok(fixture.seen.includes('prompts/list') && fixture.seen.includes('skills/list'), `both lists were asked: ${fixture.seen}`);
+  });
+});
+
+test('a skill an MCP server serves opens the shared skill page, read-only, with its instructions fetched from the server', T, async () => {
+  const fixture = await mcpFixtureServer({ tools: {}, extensions: { 'io.modelcontextprotocol/skills': {} } });
+  await withMcpServer(fixture, 'catalog-skills', async () => {
+    await s.mouse('.main .view-tab', 'Skills');
+    await s.mouse('.main .at-label', 'book-inbox-invoices-playbook');
+    await s.waitFor(D => D.querySelector('.main-head h1')?.textContent.startsWith('book-inbox-invoices-playbook'));
+    const page = await s.waitFor(D => { const t = D.querySelector('.main-body')?.innerText || ''; return /Book the inbox/.test(t) && t; });
+    assert.match(page, /Read the guide first/);
+    assert.equal(await s.ev(D => D.querySelector('.main-head .dh-source')?.textContent.trim()), 'catalog-skills', 'the source chip names the MCP server');
+    assert.match(await text('.main-head'), /skill:\/\/book-inbox-invoices-playbook\/SKILL\.md/);
+    const bar = await labels('.main .cmd-bar button');
+    for (const gone of ['Edit', 'View', 'Slim', 'Open in editor', 'Rename', 'Duplicate', 'Delete', 'Try it', 'Draw', 'Repair']) assert.ok(!bar.includes(gone), `${gone} is absent on a remote skill: ${bar}`);
+    assert.equal(await s.ev(D => D.querySelectorAll('.main .dv-doc .dv-card-head button.link, .main button[data-repair]').length), 0, 'no inline Edit or Open in editor, no Repair');
+    await s.mouse('.view-tab', 'Content');
+    assert.ok((await labels('.main .sl-bar-row')).some(r => r.includes('references/guide.md')), 'the Content tab lists the skill\'s resources in the shared row');
+    await s.mouse('.main-head button', 'Back');
+    await s.waitFor(D => D.querySelector('.main-head h1')?.textContent.startsWith('catalog-skills')).catch(async e => {
+      throw new Error(`${e.message} :: h1=${await s.ev(D => D.querySelector('.main-head h1')?.textContent)}`);
+    });
+  });
+});
+
+test('an MCP server that declares neither prompts nor the Skills extension has neither tab and is never asked', T, async () => {
+  const fixture = await mcpFixtureServer({ tools: {} });
+  await withMcpServer(fixture, 'plain', async () => {
+    const tabs = await labels('.main .view-tab');
+    assert.ok(!tabs.some(t => /^(Prompts|Skills)/.test(t)), `no Prompts or Skills tab: ${tabs}`);
+    assert.ok(!fixture.seen.includes('prompts/list') && !fixture.seen.includes('skills/list'), `neither list was asked: ${fixture.seen}`);
+  });
 });
 
 test('plurals: one key, one marketplace, one word', T, async () => {

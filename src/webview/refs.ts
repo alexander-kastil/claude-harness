@@ -197,17 +197,4 @@ export const refChip = (e: Entry, label?: string): HTMLElement =>
   wire(el('button', { type: 'button', className: `ref ref-${e.a.kind}`, 'aria-label': `${kindLabel(e.a.kind)} ${label ?? labelOf(e.a)}` }, icon(glyphOf(e.a)), el('span', {}, label ?? labelOf(e.a))), e);
 
 /** A reference in a list: icon, name, kind and where it comes from. */
-export const refRow = (e: Entry): HTMLElement =>
-  wire(
-    el(
-      'button',
-      { type: 'button', className: 'ref-row' },
-      icon(glyphOf(e.a)),
-      el('span', { className: 'ref-name' }, labelOf(e.a)),
-      el('span', { className: 'ref-kind' }, kindLabel(e.a.kind)),
-      el('span', { className: 'ref-from' }, e.v.id === 'global' ? (skillPluginOf(e.a) ? `${skillPluginOf(e.a).replace(/-plugin$/, '')} plugin` : 'Global') : e.v.label)
-    ),
-    e
-  );
-
 export const viewEntry = (a: Asset): Entry => ({ a, v: viewOf(a.scope) || state.views[0] });

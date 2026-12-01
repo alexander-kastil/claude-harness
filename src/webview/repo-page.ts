@@ -32,41 +32,57 @@ export const REPO_TABS = [
   ['worktrees', 'Worktrees', 'git-branch', 'Every git worktree of the repo, the Claude sessions that ran in each and which ones look stale.'],
 ];
 
-export function tabBar(tabs, current, pick, label) {
-  const bar = el('div', { className: 'view-tabs', role: 'tablist', 'aria-label': label });
+// The one tab bar: every tab, view switch, period and sort chip. A tab is [id, text, glyph, about, count?, head?]; `head` is the
+// hover card's title when it differs from the text. A bar of pages is a tablist; with `host` it is a choice among modes of one
+// view (a group of toggles): picking one stores it, and the focus stays on the chip after the view redraws inside `host`.
+export function tabBar(tabs, current, pick, label, { host, cls } = {}) {
+  const modes = !!host;
+  const bar = el('div', modes ? { className: `dg-modes${cls ? ` ${cls}` : ''}`, role: 'group', 'aria-label': label } : { className: `view-tabs${cls ? ` ${cls}` : ''}`, role: 'tablist', 'aria-label': label });
   bar.append(
-    ...tabs.map(([id, text, glyph, about, count]) => {
+    ...tabs.map(([id, text, glyph, about, count, head]) => {
       const on = id === current;
       const tip = target => {
         const r = target.getBoundingClientRect();
-        placeCard(`tab:${id}`, () => tabTip(text, glyph, about), { x: r.left - 14, y: r.bottom - 6 });
+        placeCard(`tab:${id}`, () => tabTip(head || text, glyph, about), { x: r.left - 14, y: r.bottom - 6 });
       };
       return el(
         'button',
-        {
-          className: `view-tab${on ? ' active' : ''}`,
-          role: 'tab',
-          'aria-selected': on ? 'true' : 'false',
-          tabindex: on ? '0' : '-1',
-          'aria-description': about,
-          onclick: () => pick(id),
-          onmouseenter: e => tip(e.currentTarget),
-          onmouseleave: hideHover,
-          onfocus: e => tip(e.currentTarget),
-          onblur: hideHover,
-        },
+        Object.assign(
+          {
+            className: `view-tab${modes ? ' dg-mode' : ''}${on ? ' active' : ''}`,
+            'aria-description': about,
+            onmouseenter: e => tip(e.currentTarget),
+            onmouseleave: hideHover,
+            onfocus: e => tip(e.currentTarget),
+            onblur: hideHover,
+          },
+          modes
+            ? {
+                'aria-pressed': on ? 'true' : 'false',
+                'data-mode': id,
+                onclick: () => {
+                  hideHover();
+                  pick(id);
+                  persist();
+                  const b = host.querySelector(`.dg-mode[data-mode="${id}"]`);
+                  if (b) b.focus();
+                },
+              }
+            : { role: 'tab', 'aria-selected': on ? 'true' : 'false', tabindex: on ? '0' : '-1', onclick: () => pick(id) }
+        ),
         icon(glyph),
         el('span', {}, text),
         count === undefined ? null : el('span', { className: 'tab-count' }, count)
       );
     })
   );
-  bar.addEventListener('keydown', e => {
-    if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
-    e.preventDefault();
-    const i = tabs.findIndex(t => t[0] === current);
-    pick(tabs[(i + (e.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length][0], true);
-  });
+  if (!modes)
+    bar.addEventListener('keydown', e => {
+      if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+      e.preventDefault();
+      const i = tabs.findIndex(t => t[0] === current);
+      pick(tabs[(i + (e.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length][0], true);
+    });
   return bar;
 }
 
@@ -177,6 +193,7 @@ export function repoModels(view) {
       gridTable(
         [
           { head: name, track: 'minmax(96px, 3fr)', cls: 'at-name', cell: r => r.name, title: r => r.title },
+          rows.some(r => 'color' in r) ? { head: 'Color', track: '52px', align: 'center', cell: r => (r.color ? el('span', { className: `swatch ${r.color}` }) : '') } : null,
           { head: 'Tokens', track: '72px', num: true, wide: true, cell: r => fmtNum(r.tokens) },
           { head: 'Cost', track: '72px', num: true, cell: r => fmtUsd(r.cost) },
           t.limit ? { head: 'Of limit', track: '72px', num: true, cell: r => fmtShare(r.cost, t.limit) } : null,
@@ -192,7 +209,7 @@ export function repoModels(view) {
     const agentRows = (t.agents || []).map(a => {
       const def = agentDefs.find(d => d.name === a.type);
       const color = def ? agentColorClass(metaOf(def).color) : '';
-      return { name: [icon('hubot'), color ? el('span', { className: `swatch ${color}` }) : null, el('span', { className: 'at-label' }, a.type)], tokens: a.tokens, cost: a.cost, count: a.launches };
+      return { name: [icon('hubot'), el('span', { className: 'at-label' }, a.type)], color, tokens: a.tokens, cost: a.cost, count: a.launches };
     });
     const block = (label, tip, ...body) => el('div', { className: 'recent' }, el('div', { className: 'group-label', title: tip }, label), ...body);
     return [

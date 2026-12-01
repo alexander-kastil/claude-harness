@@ -380,29 +380,38 @@ export async function skillsCommand(a: Args, io: Io): Promise<number> {
   const root = rootOf(a);
   const s = new Session(a, root, sub as SkillsOut['op']);
   if (sub === 'move') {
-    const leaf = leafOf(one(a, 'leaf'), 'skills move --leaf');
-    const from = skillAt(a, root, leaf.skill, 'skills move --leaf');
+    const leaves = list(a, 'leaf').map(l => leafOf(l, 'skills move --leaf'));
+    if (!leaves.length) leafOf(undefined, 'skills move --leaf');
     const to = (one(a, 'to') ?? '').split('/');
-    const target = skillAt(a, root, to[0], 'skills move --to', `There is no skill ${to[0]}. Create it with skills split.`);
-    moveLeaf(s, root, from, leaf.rel, target, to.slice(1).join('/') || leaf.rel);
+    if (leaves.length > 1 && to.length > 1) throw new Stop('skills move with several leaves needs --to <skill> only: each leaf keeps its own path.', 2);
+    const colon = to[0].indexOf(':');
+    const plugin = colon > 0 ? skillName(to[0].slice(0, colon), 'skills move --to') : undefined;
+    const fresh = plugin ? skillName(to[0].slice(colon + 1), 'skills move --to') : undefined;
+    const market = one(a, 'market');
+    const pluginDir = plugin && market ? path.join(path.resolve(market), 'plugins', plugin) : undefined;
+    const known = plugin && fresh ? skillDirs(a, root, fresh).some(c => c.plugin === plugin) : true;
+    if (plugin && fresh && !known && pluginDir && fs.existsSync(pluginDir) && fs.statSync(pluginDir).isDirectory()) {
+      const dir = path.join(pluginDir, 'skills', fresh);
+      s.record('create', dir, `new skill ${plugin}:${fresh}, its SKILL.md is missing: write it`);
+      if (!s.dry) fs.mkdirSync(path.join(dir, 'references'), { recursive: true });
+      for (const leaf of leaves) moveLeaf(s, root, skillAt(a, root, leaf.skill, 'skills move --leaf'), leaf.rel, { name: fresh, dir, plugin }, to.slice(1).join('/') || leaf.rel);
+    } else {
+      const target = skillAt(a, root, to[0], 'skills move --to', `There is no skill ${to[0]}. Create it with skills split.`);
+      for (const leaf of leaves) moveLeaf(s, root, skillAt(a, root, leaf.skill, 'skills move --leaf'), leaf.rel, target, to.slice(1).join('/') || leaf.rel);
+    }
   } else if (sub === 'split') {
     const source = skillAt(a, root, one(a, 'from'), 'skills split --from');
     const from = source.name;
     const name = skillName(one(a, 'name'), 'skills split --name');
     const leaves = list(a, 'leaves');
     if (!leaves.length) throw new Stop('skills split needs --leaves a,b: paths inside the skill, e.g. references/film-project.md.', 2);
-    const dir = path.join(root, 'skills', name);
+    const dir = source.plugin ? path.join(path.dirname(source.dir), name) : path.join(root, 'skills', name);
     if (fs.existsSync(dir)) throw new Stop(`Skill ${name} exists already.`);
     const description = one(a, 'description') ?? `Split from ${from}: ${leaves.map(l => path.basename(l, '.md')).join(', ')}.`;
     const body = ['---', `name: ${name}`, `description: ${description}`, '---', '', `# ${name}`, '', '| Question | Reference |', '| --- | --- |', ...leaves.map(l => `| ${path.basename(l, '.md')} | [${l}](${l}) |`), ''].join('\n');
     s.record('create', path.join(dir, 'SKILL.md'), `new skill ${name} from ${from}`);
     s.write(path.join(dir, 'SKILL.md'), body);
-    if (s.dry) fs.mkdirSync(dir, { recursive: true });
-    try {
-      for (const l of leaves) moveLeaf(s, root, source, l, { name, dir }, l);
-    } finally {
-      if (s.dry) fs.rmSync(dir, { recursive: true, force: true });
-    }
+    for (const l of leaves) moveLeaf(s, root, source, l, { name, dir, plugin: source.plugin }, l);
   } else if (sub === 'put') {
     // New or rewritten text that no move can produce: a file from outside lands in a skill.
     const file = one(a, 'file');

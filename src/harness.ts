@@ -90,6 +90,8 @@ export interface Asset {
   version?: string;
   copies?: Copy[];
   meta?: AssetMeta;
+  /** A skill an MCP server serves: read-only, with its text fetched from the server (`uri` is its SKILL.md). */
+  remote?: { server: string; serverName: string; uri: string };
   /** Where a symlinked skill folder points. */
   link?: string;
   /** A global skill installed from a distributor: its entry in the skills CLI's lock file. */

@@ -5,7 +5,8 @@ import { persist, state, vscode } from './core';
 import { DECISION_LABELS, decisionCard, promptCard } from './decisions';
 import { aiGroup, clip, el, fmtDur, fmtNum, fmtTime, icon, plural, shortModel, shortType, svg } from './dom';
 import { hideHover, placeCard, tabTip } from './hover';
-import { colorsOf, endOfAgent, modeSwitch, widthOf } from './session-common';
+import { colorsOf, endOfAgent, widthOf } from './session-common';
+import { tabBar } from './repo-page';
 import { bindAgent, bindMainHover, laneName, tokensOf } from './timeline';
 
 export const MAP_MODES = [
@@ -77,10 +78,10 @@ export function drawMap(host, d) {
     };
     groupsOf(d.agents.filter(a => !a.parent || !ids.has(a.parent)), 'map').forEach(g => walk(g, 0));
   }
-  const sw = modeSwitch(host, MAP_MODES, mode, 'Delegation map views', id => {
+  const sw = tabBar(MAP_MODES, mode, id => {
     state.mapMode = id;
     drawMap(host, d);
-  });
+  }, 'Delegation map views', { host });
   if (mode === 'timeline') {
     // A redraw, such as the one a toggle's new height sets off, keeps the focus on the toggle that had it.
     const focused = host.contains(document.activeElement) ? document.activeElement.dataset.toggle : undefined;

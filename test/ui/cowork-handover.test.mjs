@@ -123,13 +123,13 @@ test('an artifact link and a Cowork session are reported as unreadable, with the
   await typeInto('.hv-link input', 'not a link');
   await s.mouse('.hv-link button', 'Use link');
   await s.waitFor(D => /That is not a link/.test(D.querySelector('.hv-inbox').innerText));
-  await s.mouse('.hv-item', 'Fixture cloud session');
+  await s.mouse('.hv-group .at-row', 'Fixture cloud session');
   await s.waitFor(D => D.querySelector('.hv-source-title')?.textContent === 'Fixture cloud session');
   assert.match(await text('.hv-card'), /not readable with the Claude Code sign-in/);
 });
 
 test('a chat puts its files on the card, ticked; Claude drafts the task and rules after a confirm card', T, async () => {
-  await s.mouse('.hv-item', 'Fixture research chat');
+  await s.mouse('.hv-group .at-row', 'Fixture research chat');
   await s.waitFor(D => D.querySelector('.hv-source-title')?.textContent === 'Fixture research chat');
   assert.deepEqual((await labels('.hv-file-name')).sort(), ['outputs/charts/chart.txt', 'outputs/report.md', 'uploads/fixture-brief.txt']);
   assert.equal(await s.ev(D => D.querySelectorAll('.hv-file input:checked').length), 3);
@@ -181,7 +181,7 @@ test('a missing file shows with icon and text and a Locate action, and the card 
 
 test('Continue in terminal lists every file and the first prompt, copies the ticked files and opens the terminal', T, async () => {
   // Back to the real chat so the files exist; the draft is typed in again.
-  await s.mouse('.hv-item', 'Fixture research chat');
+  await s.mouse('.hv-group .at-row', 'Fixture research chat');
   await s.waitFor(D => D.querySelectorAll('.hv-file').length === 3 && !D.querySelector('.hv-file.missing'));
   await typeInto('.hv-task', 'Finish the fixture report.');
   await s.ev(D => {

@@ -1,6 +1,6 @@
 // @ts-nocheck
 // The sidebar: global and repo categories, grouped lists, sessions, the repo hover card.
-import { LIST_VIEWS, SOURCES, agentColorClass, app, checkBadge, checkText, command, groupItems, isGrouped, labelOf, listMode, listModes, matches, metaOf, persist, select, showMarket, showPage, showRepo, sortList, state, std, tidyError, total, vscode } from './core';
+import { LIST_VIEWS, rootSkills, SOURCES, agentColorClass, app, checkBadge, checkText, command, groupItems, isGrouped, labelOf, listMode, listModes, matches, metaOf, persist, select, showMarket, showPage, showRepo, sortList, state, std, tidyError, total, vscode } from './core';
 import { askCounted, bylineNodes } from './byline';
 import { renderCoworkRegion } from './cowork';
 import { repoContext, skillContext } from './context';
@@ -8,7 +8,7 @@ import { aiGroup, el, fmtDate, icon, iconBtn, logo, plural } from './dom';
 import { hideHover, hover, placeCard } from './hover';
 import { showKindPage } from './kind-page';
 import { render } from './main';
-import { SOURCE_ICONS, sourceTip } from './pages';
+import { marketIcon, sourceTip } from './pages';
 import { permissionsNavRow } from './permissions';
 import { splitDescription } from './refs';
 import { sessionDesc, sessionIcon, showSession, showSessionsPage } from './sessions';
@@ -159,8 +159,10 @@ function viewMenu(cat, label) {
 export function renderCategories(list, view, q, nested) {
   for (const cat of view.categories) {
     const lv = LIST_VIEWS[cat.kind];
-    const groups = lv && isGrouped(cat.kind) ? groupItems(cat.kind, cat.items.filter(a => matches(a, q))) : [];
-    const items = groups.length ? groups.flatMap(g => g[1]) : sortList(cat.kind, cat.items.filter(a => matches(a, q)));
+    // The nav lists a skill's router and not its subskills: they open from the router's links.
+    const listed = rootSkills(cat.items);
+    const groups = lv && isGrouped(cat.kind) ? groupItems(cat.kind, listed.filter(a => matches(a, q))) : [];
+    const items = groups.length ? groups.flatMap(g => g[1]) : sortList(cat.kind, listed.filter(a => matches(a, q)));
     if (!items.length && (q || nested)) continue;
     const key = `${view.id}|${cat.kind}`;
     const collapsed = !state.expanded.has(key) && !q;
@@ -326,7 +328,7 @@ function renderMarketsNode(list, q) {
         el(
           'div',
           { className: `row${selected ? ' selected' : ''}`, title: `${m.name}\n${sourceTip(m)}`, onclick: () => showMarket(m.name) },
-          icon(SOURCE_ICONS[m.kind] ?? 'package'),
+          icon(marketIcon(m)),
           el('span', { className: 'name' }, m.name),
           el(
             'span',
@@ -555,7 +557,7 @@ const topActions = () => [
     state.overviewFilter = '';
     showRepo(undefined);
   }),
-  iconBtn('package', 'Marketplace health', () => showPage('marketplaces')),
+  iconBtn('package', 'Marketplaces', () => showPage('marketplaces')),
   // routines
   iconBtn('watch', 'Routines', () => showPage('routines')),
   // usage-history

@@ -1,8 +1,8 @@
 // @ts-nocheck
 // Shared pieces of the session diagrams: colors, axes, hover cards, mode switches.
-import { agentColorClass, persist, total } from './core';
+import { agentColorClass, total } from './core';
 import { el, fmtDur, fmtNum, fmtTime, icon, shortModel, shortType, svg } from './dom';
-import { hideHover, placeCard, tabTip } from './hover';
+import { placeCard } from './hover';
 
 export const topTools = tools =>
   Object.entries(tools || {})
@@ -228,40 +228,4 @@ export function timeAxis(d, left, W, right) {
     }
   };
   return { x, segs, grid };
-}
-
-// The Sum / Full timeline switch above a diagram; `pick` stores the mode and redraws, the focus stays on the button.
-export function modeSwitch(host, modes, current, label, pick) {
-  return el(
-    'div',
-    { className: 'dg-modes', role: 'group', 'aria-label': label },
-    modes.map(([id, text, glyph, about, head]) => {
-      const tip = target => {
-        const r = target.getBoundingClientRect();
-        placeCard(`mode:${id}`, () => tabTip(head || text, glyph, about), { x: r.left - 14, y: r.bottom - 6 });
-      };
-      return el(
-        'button',
-        {
-          className: `view-tab dg-mode${current === id ? ' active' : ''}`,
-          'aria-pressed': current === id ? 'true' : 'false',
-          'aria-description': about,
-          onclick: () => {
-            hideHover();
-            pick(id);
-            persist();
-            const b = host.querySelector(`.dg-mode[data-mode="${id}"]`);
-            if (b) b.focus();
-          },
-          onmouseenter: e => tip(e.currentTarget),
-          onmouseleave: hideHover,
-          onfocus: e => tip(e.currentTarget),
-          onblur: hideHover,
-          'data-mode': id,
-        },
-        icon(glyph),
-        el('span', {}, text)
-      );
-    })
-  );
 }

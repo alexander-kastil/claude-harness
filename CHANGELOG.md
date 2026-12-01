@@ -2,6 +2,39 @@
 
 All notable changes to Claude Harness are listed here, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions with no version change in the package.json history (0.1.3, 0.1.5 to 0.1.18, 0.1.20 to 0.1.24, 0.1.27, 0.2.1 and 0.2.3 to 0.2.11) and development builds (0.2.14 to 0.2.22, 0.2.24 to 0.2.30, 0.2.32 to 0.2.34, 0.2.36 to 0.2.44, 0.3.0, 0.3.2, 0.4.1 to 0.4.3, 0.5.2 and 0.5.3) have no entry.
 
+## [2.1.0] - 2026-12-01
+
+### Added
+
+- MCP server pages: a Prompts tab lists the prompts a server offers (`prompts/list`) with their descriptions and arguments, shown only when the server declares and lists some
+- MCP server pages: Skills a server offers over MCP (`skills/list`) show as read-only skill pages
+- MCP server pages: an Elicitation row says whether the server asks you for input during a call, read from the server's own source when it lies beside the config file
+- MCP server pages: an AUTH group shows how the server is authenticated, lists the keys its config references (kept in a Windows user variable) with a Use a key action, and signs in with MCP's OAuth 2.1 flow (discovery, dynamic client registration, PKCE, loopback callback) with Sign in and Sign out; the tokens stay in the secret store and nothing logs a key or token
+- MCP server pages: the tool list of a claude.ai connector or of a server that cannot be reached is read from Claude Code's session records
+- Skill pages: Issues and Content tabs, with References and Files as chip tabs of the Content card, a Repair button for flagged references, and the Color column on agent lists
+- Plugins page: the marketplace groups sort A to Z, Z to A or by drag and drop (owner: "sort this list a - z, z - a and manually using drag and drop"), and each group heading shows the marketplace's location, aligned to the Marketplace display (owner: "in the header row we also want to be able to see the location of the plugin")
+
+### Fixed
+
+- `harness skills split --from <plugin>:<skill>` creates the new skill in that plugin's `skills/` folder; a global `--from` still creates it under `~/.claude/skills`.
+- `harness skills move --to <plugin>:<new-skill> --market <path>` creates the new skill's `references/` folder in that plugin and moves the leaves in (several leaves with `--leaf a,b`); the installed build lacked this and stopped with "There is no skill".
+- `harness skills split --dry-run` writes nothing; it no longer creates and deletes the new skill folder.
+- The Rules type page no longer shows a single source chip, and no type page offers a Scope filter.
+- The Memory and Settings type pages no longer show a Changed this week chip.
+
+### Changed
+
+- Scaffold repo harness: a new repo ported from or modeled on a reference repo mirrors its layout, its SQL folder and its root README, and invents no folder or section pattern the reference lacks (owner: "just like this repo -> before you invent anything")
+- Skill authoring: a skill whose description passes 1,024 characters keeps its name as the router and spreads its overflow topics into `<skill>-<topic>` subskills in the same plugin, with no trigger phrase dropped
+- find-skills: an agent with no shell searches skills.sh through `https://skills.sh/api/search?q=<term>`, `-a claude-code` keeps an install to Claude Code, and the adopt gate points at `learn-loop:claude-learn-sync`
+- House rules: a repo's `.claude/` folder holds the harness only; every store, override config, working folder and scratch folder a plugin or session writes into a repo goes to `assets/`
+- Type pages: the Skills, Agents, Commands, MCP, Rules and Plugins pages filter by source chips only, and the search box matches names only
+- Skill pages: one list style and one row spacing for references, files and sections; subskills are hidden from the Skills list and open from their parent
+- Marketplace and commercial sources are told apart in the Origin and Marketplace columns
+- Header bars are leaner: every page's commands sit in one command bar under the title, the session page included
+- Tables everywhere: lists that were hand-built rows use the same grid table
+- One component for each of the tab bar, the list row, the header command bar and the fact row, replacing their per-view copies
+
 ## [2.0.0] - 2026-11-12
 
 ### Added

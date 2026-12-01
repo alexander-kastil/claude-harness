@@ -119,6 +119,44 @@ test('skills split makes a new skill from leaves and repoints the references', a
   assert.equal((await cli(['skills', 'split', '--from', 'media', '--name', 'more', ...f.base])).code, 2);
 });
 
+test('skills split of a plugin skill creates the new skill in that plugin', async () => {
+  const f = fixture();
+  write(f.market, 'plugins/other/skills/x/references/part.md', '# Part\n');
+  const r = await cli(['skills', 'split', '--from', 'other:x', '--name', 'part', '--leaves', 'references/part.md', '--description', 'A part.', '--json', ...f.base]);
+  assert.equal(r.code, 0);
+  assert.match(read(f.market, 'plugins/other/skills/part/SKILL.md'), /^---\nname: part\ndescription: A part\./);
+  assert.ok(has(f.market, 'plugins/other/skills/part/references/part.md'));
+  assert.ok(!has(f.market, 'plugins/other/skills/x/references/part.md'));
+  assert.ok(!has(f.root, 'skills/part'));
+});
+
+test('a dry-run split leaves the root and the market byte-identical', async () => {
+  const f = fixture();
+  write(f.market, 'plugins/other/skills/x/references/part.md', '# Part\n');
+  const snap = (dir: string): string[] => {
+    const out: string[] = [];
+    const walk = (d: string) => {
+      for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+        const p = path.join(d, e.name);
+        if (e.isDirectory()) {
+          out.push(`D ${path.relative(dir, p)}`);
+          walk(p);
+        } else out.push(`F ${path.relative(dir, p)} ${fs.readFileSync(p).toString('hex')}`);
+      }
+    };
+    walk(dir);
+    return out.sort();
+  };
+  const before = [snap(f.root), snap(f.market)];
+  for (const from of ['media', 'other:x']) {
+    const leaf = from === 'media' ? 'references/sets.md' : 'references/part.md';
+    const r = await cli(['skills', 'split', '--from', from, '--name', 'fresh', '--leaves', leaf, '--dry-run', ...f.base]);
+    assert.equal(r.code, 0);
+    assert.match(r.out, /\[dry-run\] create .*fresh\/SKILL\.md/);
+  }
+  assert.deepEqual([snap(f.root), snap(f.market)], before);
+});
+
 test('a dry-run split leaves no new skill folder behind', async () => {
   const f = fixture();
   const r = await cli(['skills', 'split', '--from', 'media', '--name', 'sets', '--leaves', 'references/sets.md', '--dry-run', ...f.base]);
@@ -342,4 +380,23 @@ test('skills repoint --to takes a plugin:skill name and leaves a name that alrea
   assert.equal((await cli(['skills', 'repoint', '--from', 'media', '--to', 'pictures:media', ...f.base])).code, 1);
   assert.doesNotMatch(read(f.root, 'agents/maker.md'), /pictures:pictures/);
   assert.equal((await cli(['skills', 'repoint', '--from', 'media', '--to', 'pictures:', ...f.base])).code, 2);
+});
+
+test('skills move into a new skill of an existing plugin creates the folders and no SKILL.md', async () => {
+  const f = fixture();
+  const dir = 'plugins/other/skills/fresh';
+  const dry = await cli(['skills', 'move', '--leaf', 'media/references/clips.md,media/references/sets.md', '--to', 'other:fresh', '--dry-run', ...f.base]);
+  assert.equal(dry.code, 0);
+  assert.ok(!has(f.market, dir));
+  const r = await cli(['skills', 'move', '--leaf', 'media/references/clips.md,media/references/sets.md', '--to', 'other:fresh', '--json', ...f.base]);
+  assert.equal(r.code, 0, r.err);
+  const o = JSON.parse(r.out) as SkillsOut;
+  assert.ok(o.changes.some(c => c.action === 'create' && /SKILL\.md is missing/.test(c.detail)));
+  assert.equal(read(f.market, `${dir}/references/clips.md`), '# Clips\nClips text\n');
+  assert.ok(has(f.market, `${dir}/references/sets.md`));
+  assert.ok(!has(f.market, `${dir}/SKILL.md`));
+  assert.ok(!has(f.root, 'skills/media/references/clips.md') && !has(f.root, 'skills/media/references/sets.md'));
+  assert.match(read(f.market, 'plugins/other/skills/x/SKILL.md'), /fresh\/references\/clips\.md/);
+  assert.equal((await cli(['skills', 'move', '--leaf', 'film/references/cut.md', '--to', 'nowhere:fresh2', ...f.base])).code, 1);
+  assert.equal((await cli(['skills', 'move', '--leaf', 'film/references/cut.md,film/SKILL.md', '--to', 'other:fresh3/references/a.md', ...f.base])).code, 2);
 });

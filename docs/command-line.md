@@ -59,7 +59,7 @@ Each command follows `harness ` (or `node <extension folder>/out/src/cli.js `).
 | `usage --session latest\|previous\|<id> [--repo <dir>] [--week] [--week-used <pct>]` | A session's tokens and cost by model and by agent; `--week` adds its share of the week. |
 | `delegation --session latest\|previous\|<id> [--repo <dir>]` | The agents a session launched, with their decisions, slips and findings. |
 | `media doctor <dir>` | Checks a film or images folder under `assets/films` or `assets/images`. |
-| `skills move --leaf <skill>/<path> --to <skill>[/<path>] [--market <dir>] [--dry-run]` | Moves a leaf (file or folder) to another skill, or drops it when the target holds the same file, and repoints the references. Backed up first. |
+| `skills move --leaf <skill>/<path>[,<skill>/<path>...] --to <skill>[/<path>] [--market <dir>] [--dry-run]` | Moves leaves (files or folders) to another skill, or drops one when the target holds the same file, and repoints the references. Backed up first. `--to <plugin>:<new-skill>` with `--market` creates a skill that does not exist yet in that plugin (folder and `references/`, no SKILL.md) and moves the leaves into it. |
 | `skills split --from <skill> --name <new> --leaves a,b [--description <t>] [--market <dir>] [--dry-run]` | Makes a new skill from leaves of one skill and repoints the references. |
 | `skills put --file <file> --to <skill>/<path>\|agents/<name>.md [--dry-run]` | Puts new or rewritten text into a skill or an agent file; an existing file is backed up first. |
 | `skills remove --name <skill>\|--leaf <skill>/<path> [--market <dir>] [--dry-run]` | Deletes a skill or one leaf of it, backed up first, and lists what still mentions it. |

@@ -136,8 +136,8 @@ export function registerDistributor(deps: DistDeps): vscode.Disposable[] {
     if (running) return;
     const one = deps.find(arg);
     const list = one ? [one] : tracked();
-    if (one && !one.origin) return say('info', `${one.name} is not installed from a distributor. Connect it to its source first.`);
-    if (!list.length) return say('info', 'No skill is installed from a distributor yet. Add one from a skills.sh or GitHub address.');
+    if (one && !one.origin) return say('info', `${one.name} is not installed from the internet. Connect it to its source first.`);
+    if (!list.length) return say('info', 'No skill is installed from the internet yet. Add one from a skills.sh or GitHub address.');
     try {
       say('busy', list.length === 1 ? `Checking ${list[0].name} at ${list[0].origin!.source}...` : `Checking ${plural(list.length, 'skill')}...`);
       const answers = await runCheck(list);
@@ -168,10 +168,10 @@ export function registerDistributor(deps: DistDeps): vscode.Disposable[] {
     clearNote();
     const one = deps.find(arg);
     let list = one ? [one] : tracked().filter(a => checks.get(a.id)?.state === 'newer');
-    if (one && !one.origin) return say('info', `${one.name} is not installed from a distributor. Connect it to its source first.`);
+    if (one && !one.origin) return say('info', `${one.name} is not installed from the internet. Connect it to its source first.`);
     if (one && one.scope !== 'global' && !viaLock(one)) return say('info', `${one.name} is a skill of a repo. Update installs into the global skills, so run npx skills add in the repo to update it.`);
     if (!one && !list.length) {
-      if (!tracked().length) return say('info', 'No skill is installed from a distributor yet. Add one from a skills.sh or GitHub address.');
+      if (!tracked().length) return say('info', 'No skill is installed from the internet yet. Add one from a skills.sh or GitHub address.');
       const answers = await runCheck(tracked());
       list = tracked().filter(a => answers[a.name]?.state === 'newer');
       if (!list.length) return say('ok', `All ${tracked().length} skills are up to date.`);
@@ -197,7 +197,7 @@ export function registerDistributor(deps: DistDeps): vscode.Disposable[] {
       const answer = await prompt(arg, {
         key: (arg as { anchor?: string } | undefined)?.anchor ?? (one ? 'update' : 'update-all'),
         title: list.length === 1 ? `Update ${list[0].name}` : `Update ${plural(list.length, 'skill')}`,
-        sub: list.length === 1 ? `from ${list[0].origin!.source}` : 'from their distributors',
+        sub: list.length === 1 ? `from ${list[0].origin!.source}` : 'from the internet',
         facts: [...facts.slice(0, 7), ...(facts.length > 7 ? [`and ${facts.length - 7} more skills`] : []), ...(list.every(viaLock) ? [] : [`The old files are backed up first, in ${tilde(deps.backupRoot())}. Repos still linked to a skill by an older version pick up the update.`])],
         action: 'Update',
       });
@@ -234,7 +234,7 @@ export function registerDistributor(deps: DistDeps): vscode.Disposable[] {
     const given = arg && typeof arg === 'object' && 'assetId' in arg ? { fromPanel: true, id: String((arg as { assetId: unknown }).assetId) } : arg;
     const one = deps.find(given);
     if (!one) return;
-    if (!one.origin) return say('info', `${one.name} is not installed from a distributor. Connect it to its source first.`);
+    if (!one.origin) return say('info', `${one.name} is not installed from the internet. Connect it to its source first.`);
     if (running) return;
     try {
       // The page is not redrawn before the card, so the card still has the row to point at.

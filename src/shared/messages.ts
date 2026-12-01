@@ -217,6 +217,9 @@ export interface PanelAsk {
   choices?: { id: string; label: string; note?: string; disabled?: boolean }[];
   /** Several choices can be picked; the primary button waits for at least one. */
   multi?: boolean;
+  /** Named inputs above the buttons, a secret one masked; the values come back in the answer's `values`. `fieldsError` is shown under them. */
+  fields?: { name: string; label: string; secret?: boolean }[];
+  fieldsError?: string;
   /** Every fact is listed, in a scrolling list, instead of the first ten. */
   scroll?: boolean;
 }
@@ -313,6 +316,14 @@ export type ToHost =
   | { type: 'slim'; id: string }
   /** Starts Claude on one finding of a skill's Size card; asks first like slimAsset. */
   | ({ type: 'resolveFinding'; id: string; finding: 'description' | 'house' | 'body' } & Answer)
+  /** Asks for the keys a server's config references and stores them as Windows user variables. */
+  | { type: 'mcpUseKey'; id: string }
+  /** The browser sign-in of a server that offers OAuth. */
+  | { type: 'mcpOAuth'; id: string }
+  /** Forgets the stored sign-in of a server. */
+  | { type: 'mcpSignOut'; id: string }
+  /** Repair of a skill's reference files: asks the owner what the flags need decided, then starts one Claude run that fixes them all. */
+  | { type: 'repairReferences'; id: string }
   /** Asks for the stored drawing of an element; answered with `drawing`. */
   | { type: 'drawing'; id: string }
   /** Has Claude draw what an element is and how its parts connect (headless, `claude -p`); asks first like reviewAsset. */
@@ -322,7 +333,7 @@ export type ToHost =
   /** One finding of the repo's standard card, handed to a terminal Claude. */
   | { type: 'fixFinding'; scope: string; text: string; file?: string; line?: number }
   /** The owner's answer to a `panel` card: its token, and which button. */
-  | { type: 'answer'; token: string; choice: 'ok' | 'alt' | 'cancel'; /** From a card with an input. */ text?: string; /** From a card with choices. */ picked?: string[] }
+  | { type: 'answer'; token: string; choice: 'ok' | 'alt' | 'cancel'; /** From a card with an input. */ text?: string; /** From a card with choices. */ picked?: string[]; /** From a card with fields. */ values?: Record<string, string> }
   /** The files Claude changed after a prompt's checkpoint; answered by `checkpointFiles`. */
   | { type: 'checkpointFiles'; scope: string; id: string; checkpoint: string }
   /** Opens one of those files in the side-by-side diff, the checkpoint's copy on the left and the file now on the right. */

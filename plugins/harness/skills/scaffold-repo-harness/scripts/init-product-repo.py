@@ -55,6 +55,8 @@ def main():
     tree = "\n".join([f"{b:<24}{n}" for b, n in sorted(bases)] + [f"{'tasks/':<24}todo.md, lessons.md"])
     rows = "\n".join([f"| {n} | `.claude/rules/{n}.md` |" for n, _, _ in areas] + [TASKS_ROW])
     rules = "\n".join(f"- {r}" for r in a.rule) or "- None yet."
+    hugo = sorted({g.split("*")[0] for _, globs, owner in areas if owner.endswith("hugo-expert") for g in globs})
+    gitignore = GITIGNORE + "".join(f"# Hugo build output of {b or 'the root site'}\n{b}public/\n{b}resources/_gen/\n" for b in hugo) + (".hugo_build.lock\n" if hugo else "")
 
     files = {
         "CLAUDE.md": read("CLAUDE.product.md")
@@ -66,7 +68,7 @@ def main():
         .replace("{{working_method}}", read("working-method.md").strip()),
         "tasks/todo.md": "# Plan\n",
         "tasks/lessons.md": "# Lessons\n",
-        ".gitignore": GITIGNORE,
+        ".gitignore": gitignore,
     }
     facts = {}
     for spec in a.fact:

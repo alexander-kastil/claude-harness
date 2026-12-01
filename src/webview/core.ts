@@ -22,6 +22,8 @@ export const state: State = {
   listViews: Object.assign({ mcp: saved.mcpView, skill: saved.skillView }, saved.listViews),
   foldedGroups: new Set(saved.foldedGroups || []),
   repoSort: saved.repoSort || 'recent',
+  marketSort: saved.marketSort || 'az',
+  marketManual: saved.marketManual || [],
   navRail: railFromSaved(saved),
   mcpInfo: {},
   mcpBusy: {},
@@ -55,7 +57,7 @@ export const state: State = {
 
 export const app = document.getElementById('app') as HTMLElement;
 
-export const persist = () => vscode.setState({ filter: state.filter, expanded: [...state.expanded], openRepos: [...state.openRepos], listViews: state.listViews, foldedGroups: [...state.foldedGroups], repoSort: state.repoSort, navRail: state.navRail, sessionView: state.sessionView, decisionView: state.decisionMode, mapMode: state.mapMode, mapPrompts: state.mapPrompts, mapMods: state.mapMods, billing: state.billing, styleModel: state.styleModel, reviewTab: state.reviewTab, repoTab: state.repoTab, overviewTab: state.overviewTab, detailMode: state.detailMode, detailTabs: state.detailTabs });
+export const persist = () => vscode.setState({ filter: state.filter, expanded: [...state.expanded], openRepos: [...state.openRepos], listViews: state.listViews, foldedGroups: [...state.foldedGroups], repoSort: state.repoSort, marketSort: state.marketSort, marketManual: state.marketManual, navRail: state.navRail, sessionView: state.sessionView, decisionView: state.decisionMode, mapMode: state.mapMode, mapPrompts: state.mapPrompts, mapMods: state.mapMods, billing: state.billing, styleModel: state.styleModel, reviewTab: state.reviewTab, repoTab: state.repoTab, overviewTab: state.overviewTab, detailMode: state.detailMode, detailTabs: state.detailTabs });
 
 export const SOURCES = {
   user: { icon: 'account', label: 'Your config (~/.claude.json)' },
@@ -71,6 +73,14 @@ export const labelOf = a =>
   a.kind !== 'mcp' ? a.name : a.source === 'claude.ai' ? a.name.replace(/^claude\.ai /, '') : a.source === 'plugin' ? a.name.split(':').slice(2).join(':') : a.name;
 
 export const pluginOf = a => (a.source === 'plugin' ? a.name.split(':')[1] : '');
+
+// A subskill is named `<parent>-<topic>`, where `<parent>` is another skill of the same source (the same plugin, or the same skills
+// folder). The left nav and the Skills page list the routers alone; a subskill opens from its parent's links.
+export const rootSkills = items => {
+  const names = new Map();
+  for (const a of items) if (a.kind === 'skill') names.set(a.scope, [...(names.get(a.scope) || []), a.name]);
+  return items.filter(a => a.kind !== 'skill' || !(names.get(a.scope) || []).some(n => n !== a.name && a.name.startsWith(`${n}-`)));
+};
 
 // A server's status text as one reader line, and whether an enabled server failed to connect: shared with the native tree.
 export { mcpFailed, tidyError } from '../shared/byline';
@@ -137,7 +147,20 @@ export const eventRank = e => (HOOK_EVENTS.includes(e) ? HOOK_EVENTS.indexOf(e) 
 export const marketOf = a => a.name.split('@')[1] || 'local';
 
 // Where an item lives, which decides where it loads: Global, an enabled plugin, a claude.ai connector, or a repo.
-export const whereOf = a => (a.scope === 'cowork' ? a.scope : a.source === 'plugin' || a.source === 'claude.ai' ? a.source : a.scope);
+// A marketplace is OURS when it is registered from a local folder (the left nav's folder icon); every other one (GitHub, git, a URL) is commercial.
+// The one classification of a marketplace, for the nav's list and for every plugin item's origin.
+export const isOwnMarket = m => m.kind === 'directory';
+
+// 'marketplace' (ours), 'commercial', or undefined while the marketplace list is loading or does not know the marketplace.
+export const marketClassOf = market => {
+  const entry = (state.markets || []).find(m => m.name === market);
+  return entry ? (isOwnMarket(entry) ? 'marketplace' : 'commercial') : undefined;
+};
+
+// A plugin's item names its marketplace in its scope (plugin:name@market).
+export const marketClass = a => marketClassOf(String(a.scope).startsWith('plugin:') ? String(a.scope).slice('plugin:'.length).split('@')[1] : '');
+
+export const whereOf = a => (a.scope === 'cowork' ? a.scope : a.source === 'plugin' && marketClass(a) ? marketClass(a) : a.source === 'plugin' || a.source === 'claude.ai' ? a.source : a.scope);
 
 // Global first, then the connectors and plugins it loads, then the repos in the sidebar's order, the open workspace first.
 export const whereGroups = items => {
@@ -146,6 +169,8 @@ export const whereGroups = items => {
   const repos = others.filter(v => v.id !== 'cowork');
   const known = [
     global && [global.id, global.label, 'globe'],
+    ['marketplace', 'Marketplace', 'folder'],
+    ['commercial', 'Commercial', 'dollar-bill'],
     ['cowork', 'Cowork', COWORK_GLYPH],
     ['claude.ai', 'claude.ai connectors', 'cloud'],
     ['plugin', 'From plugins', 'extensions'],
@@ -218,7 +243,7 @@ export const sortList = (kind, items) => {
 
 // What a plugin ships is read-only: an update overwrites the installed copy.
 // What Claude.ai brings (the Cowork scope) is read-only too: Claude.ai overwrites it on every sync.
-export const readOnly = a => !!a && (a.source === 'plugin' || String(a.scope).startsWith('plugin:') || a.scope === 'cowork');
+export const readOnly = a => !!a && (!!a.remote || a.source === 'plugin' || String(a.scope).startsWith('plugin:') || a.scope === 'cowork');
 
 export const editable = () => state.detail && ['markdown', 'code', 'settings'].includes(state.detail.mode) && !readOnly(state.detail.asset);
 

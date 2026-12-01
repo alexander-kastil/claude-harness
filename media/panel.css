@@ -17,6 +17,11 @@
   --hx-focus: var(--vscode-focusBorder);
   --hx-dot: var(--vscode-charts-green);
   --hx-h: 26px;
+  /* One rhythm for the cards of a page and the rows inside them. */
+  --hx-card-pad: 12px 14px;
+  --hx-card-gap: 10px;
+  --hx-row-h: 26px;
+  --hx-row-gap: 2px;
 }
 
 html,
@@ -1255,6 +1260,49 @@ table.grid .cell {
   margin-left: auto;
 }
 
+/* A marketplace heading on the Plugins page reads like the Marketplace health head: the name in bold, then where it lives,
+   the count at the right. It is dragged by its bar. */
+.origin-label.market-heading {
+  font-size: 13px;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--vscode-foreground);
+  cursor: grab;
+}
+
+.origin-label.market-heading .label {
+  flex: 0 1 auto;
+}
+
+.origin-label.market-heading .market-source {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--vscode-descriptionForeground);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.origin-label.market-heading .origin-n {
+  margin-left: auto;
+}
+
+.origin-label.market-heading.dragging {
+  opacity: 0.5;
+}
+
+.origin-label.market-heading.drop-before {
+  box-shadow: 0 -2px 0 0 var(--hx-on);
+}
+
+.origin-label.market-heading.drop-after {
+  box-shadow: 0 2px 0 0 var(--hx-on);
+}
+
 .notice {
   padding: 8px 12px;
   border-left: 3px solid var(--vscode-focusBorder);
@@ -1373,6 +1421,18 @@ table.grid .cell {
   width: 12px;
   height: 10px;
   border-radius: 2px;
+}
+
+/* In a table cell the dot is a block of its own: an inline span would ignore its width and height and draw nothing. */
+.at-cell > .swatch,
+.at-fact > .swatch {
+  display: inline-block;
+  vertical-align: middle;
+}
+
+.main-head.session-head {
+  flex-wrap: wrap;
+  row-gap: 12px;
 }
 
 .session-head .title h1 {
@@ -2293,7 +2353,6 @@ table.grid .cell {
 .dg-bar > .dg-modes {
   margin: 0;
 }
-
 
 /* A prompt's own box on the Full timeline: a pill with a speech bubble, set apart from the square steps. */
 .dg-node.ask {
@@ -4310,9 +4369,9 @@ mark {
 }
 
 .dv-card {
-  gap: 10px;
+  gap: var(--hx-card-gap);
   min-width: 0;
-  padding: 12px 14px;
+  padding: var(--hx-card-pad);
   border-color: var(--hx-card-line);
   background: var(--hx-card);
 }
@@ -4588,6 +4647,10 @@ mark {
   color: var(--vscode-badge-foreground);
 }
 
+.dv-card-head > .ai-group {
+  margin-left: auto;
+}
+
 .dv-spacer {
   flex: 1;
 }
@@ -4619,7 +4682,7 @@ mark {
 }
 
 .dv-side {
-  gap: 12px;
+  gap: 16px;
 }
 
 @container (max-width: 860px) {
@@ -4804,37 +4867,10 @@ mark {
 }
 
 .ref:focus-visible,
-.ref-row:focus-visible,
 .dv-file:focus-visible,
 .dv-outline-item:focus-visible {
   outline: 1px solid var(--vscode-focusBorder);
   outline-offset: 0;
-}
-
-.ref-list {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-}
-
-.ref-row {
-  display: grid;
-  grid-template-columns: 16px minmax(0, 1fr) auto auto;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  padding: 4px 6px;
-  border: none;
-  border-radius: 4px;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-
-.ref-row:hover {
-  background: var(--vscode-list-hoverBackground);
 }
 
 .ref-name {
@@ -4895,6 +4931,12 @@ mark {
   background: var(--vscode-textCodeBlock-background);
   font-family: var(--vscode-editor-font-family);
   font-size: 11px;
+}
+
+.dv-tool-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
 .dv-tool-arg {
@@ -4968,22 +5010,6 @@ mark {
 
 .dv-outline-item.depth-2 {
   padding-left: 32px;
-}
-
-.dv-tool-cards {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
-  gap: 8px;
-}
-
-.dv-tool-card {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  min-width: 0;
-  padding: 8px 10px;
-  border: 1px solid var(--vscode-panel-border);
-  border-radius: 4px;
 }
 
 .dv-tool-name {
@@ -5239,31 +5265,11 @@ button.std-finding:hover {
   color: var(--vscode-charts-blue);
 }
 
-.dv-tool-calls.none,
-.ref-uses.none {
+.dv-tool-calls.none {
   color: var(--vscode-descriptionForeground);
-}
-
-.ref-row.has-uses {
-  grid-template-columns: 16px minmax(0, 1fr) auto auto auto;
 }
 
 /* A plugin's item row with what it does between the name and the tags. */
-.ref-row.has-desc {
-  grid-template-columns: 16px minmax(120px, 220px) minmax(0, 1fr) auto auto;
-}
-
-.ref-row.has-desc.has-uses {
-  grid-template-columns: 16px minmax(120px, 220px) minmax(0, 1fr) auto auto auto;
-}
-
-.ref-desc {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  font-size: 12px;
-  color: var(--vscode-descriptionForeground);
-}
 
 /* The Harness | Process toggle in the drawing's top-left corner; the drawing starts below it. */
 .dv-persp {
@@ -5277,11 +5283,6 @@ button.std-finding:hover {
 .dv-draw .dv-empty {
   padding: 6px 0 24px;
   text-align: center;
-}
-
-.ref-uses {
-  font-size: 11px;
-  color: var(--vscode-charts-blue);
 }
 
 .clamp-4 {
@@ -5660,15 +5661,16 @@ button.std-finding:hover {
 .sl-sections {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding-top: 4px;
+  gap: var(--hx-card-gap);
 }
 
+/* A sub-heading inside a card is a card head: one heading style. */
 .sl-sub {
-  color: var(--vscode-descriptionForeground);
   font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
-  letter-spacing: 0.04em;
+  color: var(--vscode-descriptionForeground);
 }
 
 .sl-sum {
@@ -5677,26 +5679,16 @@ button.std-finding:hover {
   gap: 6px;
 }
 
-.sl-bars {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+/* The list of the skill page is the grid table without heads, inside its card: no frame of its own. */
+.asset-table.sl-bars {
+  border: 0;
+  border-radius: 0;
 }
 
 .sl-bar-row {
-  display: grid;
-  grid-template-columns: minmax(120px, 2fr) minmax(60px, 3fr) 56px minmax(0, 170px);
-  align-items: center;
-  gap: 10px;
-  padding: 3px 6px;
-  border-radius: 3px;
+  font-family: var(--vscode-editor-font-family);
   font-size: 12px;
-  cursor: pointer;
-}
-
-.sl-bar-row:hover,
-.sl-bar-row:focus-visible {
-  background: var(--vscode-list-hoverBackground);
+  font-weight: 400;
 }
 
 .sl-name {
@@ -5705,6 +5697,22 @@ button.std-finding:hover {
   gap: 6px;
   min-width: 0;
   font-family: var(--vscode-editor-font-family);
+}
+
+.sl-name > .codicon {
+  flex: none;
+  width: 16px;
+  text-align: center;
+}
+
+.sl-track:empty {
+  background: none;
+}
+
+.dv-card-tabs,
+.filter-bar .dg-modes {
+  flex-wrap: wrap;
+  margin: 0;
 }
 
 .sl-name > span:last-child {
@@ -5907,6 +5915,76 @@ body.vscode-high-contrast-light {
 
 .dv-notice.bad > .codicon {
   color: var(--vscode-errorForeground);
+}
+
+/* The path line: the path, and at its right end the icon buttons that act on the whole item. */
+.dh-pathrow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.dh-pathrow > .path {
+  flex: 1;
+  min-width: 0;
+}
+
+.dh-acts {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+}
+
+.dh-acts:empty {
+  display: none;
+}
+
+/* Quiet links beside the chips of the title row, and in card and group heads. */
+.dh-line > button.link,
+.dv-card-acts > button.link,
+.dv-group-tail > button.link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+}
+
+.dv-card-acts {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-left: auto;
+}
+
+.dv-group-cap {
+  display: flex;
+  align-items: center;
+}
+
+.dv-group-tail {
+  margin-left: auto;
+}
+
+.origin-section.repo-start {
+  margin-top: var(--hx-card-gap);
+  padding-top: var(--hx-card-gap);
+  border-top: 1px solid var(--hx-card-line);
+}
+
+.bill-icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  vertical-align: text-bottom;
+}
+
+/* A server that needs sign-in: its Sign in is the error tone. */
+.ai-group > .view-tab.needs-sign-in,
+.ai-group > .view-tab.needs-sign-in .codicon,
+.dv-fact button.link.needs-sign-in {
+  color: var(--err-text);
 }
 
 .kpi-note.bad,

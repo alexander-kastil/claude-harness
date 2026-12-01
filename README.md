@@ -76,6 +76,18 @@ The session page reads Claude Code's session and subagent JSONL transcripts. Cos
 - **Findings:** failed or silent agents, stopped runs, general-purpose runs where one of your agents fits, and failing hooks, each with its token cost and what to do.
 - **Cost per agent type and model:** the **Models** tab of a repo page sums the last 7 days of each account by model and by agent type, with the share of the weekly limit on a plan.
 
+## MCP servers in depth
+
+An MCP server's page shows what the server offers and how it is authenticated, for the servers you set up and for claude.ai connectors.
+
+- **Prompts:** a tab lists the prompts the server offers, each with its description and arguments. It appears only when the server declares and lists prompts.
+- **Skills over MCP:** the skills a server offers show as read-only skill pages.
+- **Elicitation:** a row says whether the server asks you for input during a call, read from the server's own source when it lies beside the config file.
+- **AUTH:** a group shows how the server authenticates. A key kept in a Windows user variable is checked by name, with **Use a key** to set it. **Sign in** runs MCP's OAuth 2.1 flow in your browser, and **Sign out** removes the token. Tokens stay in the secret store and are never logged.
+- **Tools without a connection:** the tool list of a claude.ai connector, or of a server that cannot be reached, is read from Claude Code's own session records.
+
+See [MCP servers](docs/mcp-servers.md).
+
 ## Agent teams view
 
 When a session had teammates, **How the work ran** gets a seventh view, **Team**, that shows the team as it ran.
@@ -306,6 +318,7 @@ claude plugin install harness@claude-harness
 | [Rules editor](docs/rules-editor.md) | Shows which files a rule's paths match |
 | [Marketplace health](docs/marketplace-health.md) | Lists marketplaces and plugins, flags sources ahead of the installed copy, syncs every plugin that is ahead after one card, renames directory marketplaces, and gives each marketplace its own page, listed under Marketplaces in the sidebar |
 | [Configure Tools](docs/configure-tools.md) | Picks the tools an agent, skill or command may use |
+| [MCP servers in depth](docs/mcp-servers.md) | Shows a server's prompts, skills over MCP, elicitation and AUTH group with key and OAuth 2.1 sign-in, and the tools of claude.ai connectors from session records |
 | [MCP servers](docs/mcp-servers.md) | Lists MCP servers with their source and status, sorts them, shows their tools, and adds, copies or deletes them |
 | [MCP switches](docs/mcp-toggles.md) | Turns an MCP server on or off for one repo or in every folder |
 | [Plugins](docs/plugins.md) | Enables, disables, installs and uninstalls plugins, marks mods, builds a new plugin from your skills and agents with Plugin Hunter, and draws a plugin as a Harness and a Process view |

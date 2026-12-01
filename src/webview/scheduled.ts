@@ -4,9 +4,9 @@
 import { COWORK_NODES } from './cowork';
 import { coworkFilter } from './cowork-chats';
 import { command, labelOf, persist, showPage, state, vscode } from './core';
-import { cmd, cmdBox, drawButton, pullTextBox } from './detail';
+import { drawButton, pullTextBox } from './detail';
 import { card } from './detail-view';
-import { COWORK_GLYPH, aiGroup, countHead, el, fmtDate, icon, iconBtn, plural, stateTag, tag } from './dom';
+import { COWORK_GLYPH, aiGroup, cmd, cmdBar, cmdBox, countHead, el, fmtDate, icon, iconBtn, plural, stateTag, tag } from './dom';
 import { askDrawing, drawState, drawingFigure } from './drawing';
 import { refChip, viewEntry } from './refs';
 import { tabBar } from './repo-page';
@@ -231,9 +231,7 @@ export function renderScheduledTask() {
         el('span', { className: 'dh-source', title: `${t.status}\n${t.cron}` }, icon(STATUS_GLYPH[t.statusKind]), el('span', {}, t.status))
       )
     ),
-    el(
-      'div',
-      { className: 'cmd-bar' },
+    cmdBar(
       cmdBox('Page', '', back),
       cmdBox(
         'Claude.ai',

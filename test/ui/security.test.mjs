@@ -17,7 +17,10 @@ let repo;
 let local;
 
 const text = (sel = '.main-body') => s.ev((D, sel) => D.querySelector(sel)?.innerText || '', sel);
-const titles = () => s.ev(D => [...D.querySelectorAll('.main .finding-title')].map(e => e.textContent.trim()));
+// A finding is a row of the shared table (`data-check`, `data-severity`); its Resolve is the row's wrench button.
+const ROW = '.main .at-row[data-check]';
+const RESOLVE = 'button[data-confirm="securityResolve"]';
+const titles = () => s.ev(D => [...D.querySelectorAll('.main .at-row[data-check] .at-label')].map(e => e.textContent.trim()));
 const html = () => s.ev(D => D.documentElement.outerHTML);
 
 async function shoot(name) {
@@ -92,7 +95,7 @@ after(async () => {
 test('the overview has a Security button that opens the page and reads the configuration', T, async () => {
   await s.resize(1500);
   await s.mouse('.overview-tabs .security-open', 'Security');
-  await s.waitFor(D => D.querySelector('.main-head h1')?.textContent.trim() === 'Security' && D.querySelectorAll('.main .finding').length > 0);
+  await s.waitFor(D => D.querySelector('.main-head h1')?.textContent.trim() === 'Security' && D.querySelectorAll('.main .at-row[data-check]').length > 0);
   assert.match(await text('.main-head'), /\d+ findings? · \d+ files? read/);
   const all = await titles();
   for (const re of [/downloads code and runs it/, /rule Bash\(\*\) allows every command/, /default mode skips/, /vault holds a secret in headers/, /vault holds a secret in env/, /cloud holds a secret in env/, /skill script downloads code/, /Marketplace acme-market/]) {
@@ -102,25 +105,25 @@ test('the overview has a Security button that opens the page and reads the confi
 });
 
 test('every finding has a severity tag, a file and line and why it matters', T, async () => {
-  const cards = await s.ev(D => [...D.querySelectorAll('.main .finding')].map(f => ({ tag: f.querySelector('.finding-kind .tag')?.textContent, note: f.querySelector('.finding-note')?.textContent, advice: f.querySelector('.finding-advice')?.textContent })));
+  const cards = await s.ev(D => [...D.querySelectorAll('.main .at-row[data-check]')].map(f => ({ tag: f.querySelector('.tag')?.textContent, note: f.querySelector('[role=cell]:nth-child(3)')?.textContent, advice: f.querySelector('.at-name')?.title || f.querySelector('.at-name')?.dataset.tip })));
   assert.ok(cards.length >= 8);
   for (const c of cards) {
     assert.match(c.tag, /^(High|Medium|Low)$/);
     assert.match(c.note, /:\d+$/);
     assert.match(c.advice, /Why it matters/);
   }
-  const first = await s.ev(D => D.querySelector('.main .finding').dataset.severity);
+  const first = await s.ev(D => D.querySelector('.main .at-row[data-check]').dataset.severity);
   assert.equal(first, 'high', 'worst first');
 });
 
 test('secret values are masked everywhere on the page', T, async () => {
   const page = await html();
   for (const secret of [FAKE, FAKE_GH, 'plain-literal-secret']) assert.ok(!page.includes(secret), 'a secret value is in the page');
-  assert.match(await text(), /sk-••••\(\d+\)/);
+  assert.match(page, /sk-••••\(\d+\)/, 'the masked evidence is in the hover of a finding');
 });
 
 test('Resolve is on the mechanical fixes only: rules, modes and a project .mcp.json, never a hook or a source', T, async () => {
-  const rows = await s.ev(D => [...D.querySelectorAll('.main .finding')].map(f => [f.querySelector('.finding-title').textContent, !!f.querySelector('.security-resolve')]));
+  const rows = await s.ev(D => [...D.querySelectorAll('.main .at-row[data-check]')].map(f => [f.querySelector('.at-label').textContent, !!f.querySelector('button[data-confirm="securityResolve"]')]));
   const has = re => rows.find(r => re.test(r[0]))[1];
   assert.equal(has(/rule Bash\(\*\)/), true);
   assert.equal(has(/default mode skips/), true);
@@ -134,21 +137,21 @@ test('Resolve is on the mechanical fixes only: rules, modes and a project .mcp.j
 test('the chips narrow the list by severity and by check', T, async () => {
   const total = (await titles()).length;
   await s.mouse('.main .security-filters .view-tab', 'Low');
-  await s.waitFor(D => [...D.querySelectorAll('.main .finding')].every(f => f.dataset.severity === 'low'));
+  await s.waitFor(D => [...D.querySelectorAll('.main .at-row[data-check]')].every(f => f.dataset.severity === 'low'));
   const low = await titles();
   assert.ok(low.length >= 1 && low.length < total);
   await s.mouse('.main .security-filters .view-tab', 'All');
-  await s.waitFor((D, n) => D.querySelectorAll('.main .finding').length > n, low.length);
+  await s.waitFor((D, n) => D.querySelectorAll('.main .at-row[data-check]').length > n, low.length);
   await s.mouse('.main .security-filters .view-tab', 'MCP servers');
-  await s.waitFor(D => [...D.querySelectorAll('.main .finding')].every(f => f.dataset.check === 'mcp'));
+  await s.waitFor(D => [...D.querySelectorAll('.main .at-row[data-check]')].every(f => f.dataset.check === 'mcp'));
   assert.ok((await titles()).length >= 3);
   await s.mouse('.main .security-filters .view-tab', 'Every check');
-  await s.waitFor((D, n) => D.querySelectorAll('.main .finding').length === n, total);
+  await s.waitFor((D, n) => D.querySelectorAll('.main .at-row[data-check]').length === n, total);
 });
 
 test('Resolve asks first: Escape writes nothing, the card names the file, the confirm edits only that rule', T, async () => {
   const before = fs.readFileSync(local, 'utf8');
-  await s.mouse('.main .finding[data-check="permission"] .security-resolve', '');
+  await s.mouse(`.main .at-row[data-check="permission"] ${RESOLVE}`, '');
   await s.waitFor(D => D.querySelector('.cf'));
   const card = await text('.cf');
   assert.match(card, /settings\.local\.json/);
@@ -158,11 +161,11 @@ test('Resolve asks first: Escape writes nothing, the card names the file, the co
   await s.chord('Escape');
   await s.waitFor(D => !D.querySelector('.cf'));
   assert.equal(fs.readFileSync(local, 'utf8'), before, 'nothing written until confirmed');
-  await s.mouse('.main .finding .security-resolve', 'Resolve');
+  await s.mouse(`.main .at-row[data-check] ${RESOLVE}`, '');
   await s.waitFor(D => D.querySelector('.cf'));
   const high = (await titles()).length;
   await s.mouse('.cf button', 'Resolve');
-  await s.waitFor((D, n) => D.querySelectorAll('.main .finding').length < n, high);
+  await s.waitFor((D, n) => D.querySelectorAll('.main .at-row[data-check]').length < n, high);
   const after = JSON.parse(fs.readFileSync(local, 'utf8'));
   const stillThere = JSON.stringify(after);
   assert.ok(stillThere.includes('"Read"') && stillThere.includes('curl'), 'the rest of the file is untouched');
@@ -171,19 +174,19 @@ test('Resolve asks first: Escape writes nothing, the card names the file, the co
 });
 
 test('Resolve on an MCP finding moves the secret out of the file for a variable', T, async () => {
-  await s.mouse('.main .finding .security-resolve', 'Resolve');
+  await s.mouse(`.main .at-row[data-check] ${RESOLVE}`, '');
   await s.waitFor(D => D.querySelector('.cf'));
   await s.mouse('.cf button', 'Resolve');
   await s.waitFor(D => D.querySelector('.cf') === null);
   for (let i = 0; i < 6; i++) {
-    const open = await s.ev(D => [...D.querySelectorAll('.main .finding')].find(f => /vault holds/.test(f.textContent) && f.querySelector('.security-resolve')) ? 1 : 0);
+    const open = await s.ev(D => [...D.querySelectorAll('.main .at-row[data-check]')].find(f => /vault holds/.test(f.textContent) && f.querySelector('button[data-confirm="securityResolve"]')) ? 1 : 0);
     if (!open) break;
-    await s.mouse('.main .finding .security-resolve', 'Resolve');
+    await s.mouse(`.main .at-row[data-check="mcp"] ${RESOLVE}`, '');
     await s.waitFor(D => D.querySelector('.cf'));
     await s.mouse('.cf button', 'Resolve');
     await s.waitFor(D => D.querySelector('.cf') === null);
   }
-  await s.waitFor(D => ![...D.querySelectorAll('.main .finding-title')].some(t => /vault holds/.test(t.textContent)));
+  await s.waitFor(D => ![...D.querySelectorAll('.main .at-row[data-check] .at-label')].some(t => /vault holds/.test(t.textContent)));
   const file = fs.readFileSync(path.join(repo, '.mcp.json'), 'utf8');
   assert.ok(!file.includes(FAKE) && !file.includes(FAKE_GH), 'the secret left the file');
   assert.match(file, /\$\{API_TOKEN\}/);

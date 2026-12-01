@@ -11,7 +11,7 @@ import { el, fmtDate, icon, plural } from './dom';
 import { showSession } from './sessions';
 import type { UsageState } from './state';
 import { gridTable } from './tables';
-import { askMore, dayStrip, elementCount, moreOf } from './usage-more';
+import { askMore, dayStrip, moreOf } from './usage-more';
 
 const ABOUT: Record<string, string> = {
   agent: 'The sessions that launched the agent, newest first.',
@@ -255,26 +255,4 @@ export function pluginUsageTab(plugin: Asset, skills: { a: Asset }[], agents: { 
     onOpen: () => askMore(plugin, true),
     body,
   };
-}
-
-/** A list of a plugin's skills or agents, each row ending in how often it was used once the usage index is known. */
-export function usedRefList(plugin: Asset, entries: { a: Asset; v: unknown }[], empty: string, kind: 'agent' | 'use', refRow: (e: any) => HTMLElement): HTMLElement {
-  if (!entries.length) return el('div', { className: 'dv-empty' }, empty);
-  return el(
-    'div',
-    { className: 'ref-list' },
-    entries.map(e => {
-      const row = refRow(e);
-      // What the item does, between its name and its tags.
-      if (e.a.description) {
-        row.classList.add('has-desc');
-        row.querySelector('.ref-name')?.after(el('span', { className: 'ref-desc', title: e.a.description }, e.a.description));
-      }
-      const n = elementCount(plugin, kind, e.a.name);
-      if (n === undefined) return row;
-      row.classList.add('has-uses');
-      row.append(el('span', { className: `ref-uses${n ? '' : ' none'}` }, n ? (kind === 'agent' ? launches(n) : plural(n, 'use')) : 'never used'));
-      return row;
-    })
-  );
 }

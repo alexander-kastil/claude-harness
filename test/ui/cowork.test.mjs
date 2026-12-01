@@ -65,12 +65,13 @@ test('synced skills and plugins show under Cowork with the briefcase icon, and n
   await s.waitFor(D => D.querySelector('.main-head h1')?.textContent.startsWith('docs'));
   assert.doesNotMatch(await text('.main'), /Managed by Claude\.ai|overwrites this/, 'no notice box on a Cowork page');
   assert.equal(await s.ev(D => D.querySelectorAll('.main .cowork-notice').length), 0);
-  const bar = await labels('.main .cmd-bar button');
+  // The file commands are the icon buttons beside the path; the bar under the title holds the page and Claude commands.
+  const bar = await s.ev(D => [...D.querySelectorAll('.main .cmd-bar button, .main .dh-acts button')].map(b => b.getAttribute('aria-label') || b.textContent.trim()));
   assert.ok(bar.includes('Manage on claude.ai'), bar.join(' | '));
-  // Pull to Code and its target sit in the header bar, right after Manage on claude.ai and left of the AI group.
-  const order = await s.ev(D => [...D.querySelectorAll('.main .cmd-bar > .dg-modes')].map(g => g.getAttribute('aria-label')));
-  assert.ok(order.indexOf('Pull to Code') === order.indexOf('Claude.ai') + 1 && order.indexOf('Claude.ai') > 0, `Pull to Code follows Manage on claude.ai: ${order}`);
-  assert.equal(await s.ev(D => !!D.querySelector('.main .cmd-bar .pull-to-code select.pull-target option')), true, 'the target choice is in the same box');
+  // Pull to Code and its target sit beside Manage on claude.ai, in the path row.
+  const order = await s.ev(D => [...D.querySelectorAll('.main .dh-acts > *')].map(g => g.getAttribute('aria-label')));
+  assert.ok(order.indexOf('Pull to Code') === order.indexOf('Manage on claude.ai') + 1 && order.indexOf('Manage on claude.ai') >= 0, `Pull to Code follows Manage on claude.ai: ${order}`);
+  assert.equal(await s.ev(D => !!D.querySelector('.main .dh-acts .pull-to-code select.pull-target option')), true, 'the target choice is in the same box');
   for (const write of ['Edit', 'Rename', 'Duplicate', 'Delete', 'Retire', 'Consolidate', 'Edit with Claude', 'Move into repo']) assert.ok(!bar.some(b => b.startsWith(write)), `${write} is offered on a Cowork skill`);
   // A synced plugin: its version and owner come from the meta files (the manifest entry before the plugin.json); it cannot be enabled or uninstalled.
   await s.mouse('.sidebar .row', 'design');
@@ -80,8 +81,8 @@ test('synced skills and plugins show under Cowork with the briefcase icon, and n
   const details = await s.ev(D => [...D.querySelectorAll('.main .dv-hero .dv-fact')].map(f => f.querySelector('.k').textContent.trim() + '=' + f.querySelector('.v').textContent.trim()));
   assert.ok(details.includes('Version=0040'), details.join(' | '));
   assert.ok(details.some(d => /^Owner=knowledge-work-plugins/.test(d)), details.join(' | '));
-  assert.ok(await s.ev(D => D.querySelectorAll('.main .dv-card .dv-file').length > 0), 'the files are rows of the Files card');
-  const pluginBar = await labels('.main .cmd-bar button');
+  assert.ok(await s.ev(D => D.querySelectorAll('.main .dv-card .sl-bar-row').length > 0), 'the files are rows of the Files card');
+  const pluginBar = await s.ev(D => [...D.querySelectorAll('.main .cmd-bar button, .main .dh-acts button')].map(b => b.getAttribute('aria-label') || b.textContent.trim()));
   for (const write of ['Enable', 'Disable', 'Uninstall', 'Rename', 'Delete']) assert.ok(!pluginBar.some(b => b.startsWith(write)), `${write} is offered on a Cowork plugin`);
   // The files on disk stayed as written.
   assert.match(fs.readFileSync(path.join(claude(), 'skills', 'synced', ORG, 'docs', 'SKILL.md'), 'utf8'), /Make the doc first\./);
@@ -92,8 +93,7 @@ test('the Skills type page groups the synced skills under a Cowork heading', T, 
   await s.waitFor(D => D.querySelector('.overview-tabs'));
   await s.mouse('.main .overview .tile', 'Skills');
   await s.waitFor(D => D.querySelector('.main-head h1')?.textContent === 'Skills');
-  // Opened from the overview the page lists Global alone; the Scope chip comes off to widen it to every scope.
-  await s.mouse('.main .filter-bar .chip', 'Scope: Global');
+  // The Skills page lists every skill, with no Scope chip to remove.
   // The group heads are set in capitals, and innerText returns them so.
   await s.waitFor(D => /Cowork/i.test(D.querySelector('.main-body')?.innerText || ''));
   const page = await text();

@@ -6,7 +6,7 @@ import { state, vscode } from './core';
 import { el, icon, tag } from './dom';
 import { renderMain } from './main';
 import { fmtUsd } from './session-page';
-import { modeSwitch } from './session-common';
+import { tabBar } from './repo-page';
 import { gridTable } from './tables';
 import { slugOf } from './week';
 
@@ -116,17 +116,16 @@ export function renderUsageHistory(view) {
   const now = data.until || Date.now();
   const p = period();
   const folder = view ? slugOf(view) : undefined;
-  const chips = modeSwitch(
-    document.body,
+  const chips = tabBar(
     PERIODS.map(x => [x.id, x.label, x.id === '12m' ? 'calendar' : 'history', x.id === '12m' ? 'The last 12 calendar months, per month.' : `The last ${x.days} days, per day.`]),
     p,
-    'Period',
     id => {
       state.usageHistoryPeriod = id;
       renderMain();
-    }
+    },
+    'Period',
+    { host: document.body, cls: 'usage-history-chips' }
   );
-  chips.classList.add('usage-history-chips');
   const blocks = data.accounts.map(a => {
     const rows = periodRows(a.rows, p, now, folder);
     const total = rows.reduce((n, r) => n + r.cost, 0);

@@ -5,8 +5,8 @@
 import { COWORK_NODES } from './cowork';
 import { confirmAt } from './confirm';
 import { showPage, state, vscode } from './core';
-import { cmd, cmdBox } from './detail';
-import { COWORK_GLYPH, aiGroup, el, fmtAgo, icon, iconBtn, plural } from './dom';
+import { gridTable } from './tables';
+import { COWORK_GLYPH, aiGroup, cmd, cmdBar, cmdBox, el, fmtAgo, icon, iconBtn, plural } from './dom';
 
 export const PAGE = 'cowork-handover';
 
@@ -69,10 +69,24 @@ function useLink() {
 function inbox() {
   const h = model();
   const selectedKey = h.card && h.card.key;
-  const item = (key, glyph, title, detail, onclick) =>
-    el('button', { type: 'button', className: `hv-item${selectedKey === key ? ' selected' : ''}`, title: `${title}\n${detail}`, onclick }, icon(glyph), el('span', { className: 'hv-item-title' }, title), el('span', { className: 'hv-item-detail' }, detail));
+  // An inbox entry is a row of the shared table: its icon and title, then what it holds; a click picks it.
+  const item = (key, glyph, title, detail, onclick) => ({ key, glyph, title, detail, open: onclick, className: selectedKey === key ? 'selected' : '' });
   const group = (label, glyph, count, rows, empty) =>
-    el('div', { className: 'hv-group' }, el('div', { className: 'hv-group-head' }, icon(glyph), el('span', {}, label), el('span', { className: 'dv-count' }, count === null ? '...' : String(count))), rows.length ? rows : el('div', { className: 'empty flush' }, empty));
+    el(
+      'div',
+      { className: 'hv-group' },
+      el('div', { className: 'hv-group-head' }, icon(glyph), el('span', {}, label), el('span', { className: 'dv-count' }, count === null ? '...' : String(count))),
+      rows.length
+        ? gridTable(
+            [
+              { head: 'Name', track: 'minmax(120px, 2fr)', cls: 'at-name', cell: r => [icon(r.glyph), el('span', { className: 'at-label' }, r.title)], title: r => `${r.title}\n${r.detail}` },
+              { head: 'Holds', track: 'minmax(100px, 2fr)', muted: true, cell: r => r.detail, title: r => r.detail },
+            ],
+            rows,
+            label
+          )
+        : el('div', { className: 'empty flush' }, empty)
+    );
   const link = el(
     'div',
     { className: 'hv-link' },
@@ -224,9 +238,7 @@ export function renderHandover() {
     'header',
     { className: 'main-head detail-head' },
     el('div', { className: 'title' }, el('div', { className: 'dh-line' }, el('span', { className: 'dh-kind', title: 'Handover\nHand a chat, an artifact link or a file of the apps to Claude Code in a terminal.' }, icon('arrow-swap'), el('span', {}, 'Handover')), el('h1', {}, el('span', { className: 'dh-name' }, 'Cowork to Claude Code')))),
-    el(
-      'div',
-      { className: 'cmd-bar' },
+    cmdBar(
       cmdBox('Inbox', '', cmd('refresh', 'Reload', 'Reload\nReads the inbox again.', () => ((h.inbox = undefined), (state.coworkChats = undefined), (state.coworkSessions = undefined), repaintPage()))),
       aiGroup('', draft, go)
     )

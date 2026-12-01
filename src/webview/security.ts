@@ -3,11 +3,12 @@
 // prompts. The host scans (`securityRead`) and masks every secret; Resolve is offered only where the fix is mechanical and
 // always asks first, in the house confirm card.
 import { confirmAt } from './confirm';
-import { showPage, state, vscode } from './core';
+import { openAt, showPage, state, vscode } from './core';
 import { countHead, el, icon, iconBtn, plural, stateTag, tailPath } from './dom';
 import { hideHover } from './hover';
 import { renderMain } from './main';
 import { tabBar } from './repo-page';
+import { gridTable } from './tables';
 
 const SEVERITY = {
   high: ['High', 'error', 'fail', 'sev-bad', 'Runs foreign code, leaks a secret or switches the prompts off.'],
@@ -32,34 +33,32 @@ export const securityButton = () =>
 
 const filterOf = () => state.securityFilter || { severity: 'all', check: 'all' };
 
-function finding(f) {
-  const [word, glyph, tone, cls, tip] = SEVERITY[f.severity] || SEVERITY.low;
-  const [checkName, checkGlyph] = CHECKS[f.check] || ['Other', 'question'];
-  const advice = [
-    ['Why it matters', f.why],
-    f.fix ? ['What Resolve does', f.fix.does] : ['What to do', 'Look at it yourself: the right fix depends on what you meant it to do.'],
-  ];
-  return el(
-    'div',
-    { className: `finding ${cls}`, role: 'listitem', 'data-check': f.check, 'data-severity': f.severity },
-    el(
-      'div',
-      { className: 'finding-main' },
-      el('div', { className: 'finding-kind' }, stateTag(word, tone, `${word}\n${tip}`), icon(checkGlyph), checkName),
-      el('div', { className: 'finding-title' }, f.title),
-      el('div', { className: 'finding-note', title: `${f.file}\nLine ${f.line}` }, `${f.where} · ${tailPath(f.file, 3)}:${f.line}`),
-      f.evidence ? el('code', { className: 'security-evidence', title: 'Secret values are masked here.' }, f.evidence) : null,
-      el('dl', { className: 'finding-advice' }, advice.flatMap(([k, v]) => [el('dt', {}, k), el('dd', {}, v)]))
-    ),
-    f.fix
-      ? confirmAt(
-          el('button', { className: 'secondary finding-jump security-resolve', title: `Resolve\n${f.fix.does}\nAsks first and edits only that value.`, 'aria-label': `Resolve: ${f.title}`, onclick: () => (hideHover(), vscode.postMessage({ type: 'securityResolve', id: f.id })) }, icon('wrench'), 'Resolve'),
-          'securityResolve',
-          f.id
-        )
-      : null
+// The findings are the shared table: severity, the finding, where it is, and its quiet actions. Why it matters, what Resolve does and the
+// masked evidence are in the row's hover; a row opens the file at the line.
+const adviceOf = f =>
+  [`${f.title}`, `Why it matters\n${f.why}`, f.fix ? `What Resolve does\n${f.fix.does}` : 'What to do\nLook at it yourself: the right fix depends on what you meant it to do.', f.evidence ? `Evidence (secret values are masked)
+${f.evidence}` : ''].filter(Boolean).join('\n\n');
+
+const findingsTable = list =>
+  gridTable(
+    [
+      { head: 'Severity', track: '96px', align: 'center', cell: f => { const [word, , tone, , tip] = SEVERITY[f.severity] || SEVERITY.low; return stateTag(word, tone, `${word}\n${tip}`); } },
+      { head: 'Finding', track: 'minmax(180px, 3fr)', cls: 'at-name', cell: f => [icon((CHECKS[f.check] || ['Other', 'question'])[1]), el('span', { className: 'at-label' }, f.title)], title: adviceOf },
+      { head: 'Location', track: 'minmax(140px, 2fr)', muted: true, wide: true, cell: f => `${f.where} · ${tailPath(f.file, 3)}:${f.line}`, title: f => `${f.file}\nLine ${f.line}` },
+      {
+        head: '',
+        track: '88px',
+        cell: f => [
+          iconBtn('go-to-file', `Open\n${f.file} at line ${f.line}`, e => (e.stopPropagation(), openAt(f.file, f.line))),
+          f.fix
+            ? confirmAt(iconBtn('wrench', `Resolve\n${f.fix.does}\nAsks first and edits only that value.`, e => (e.stopPropagation(), hideHover(), vscode.postMessage({ type: 'securityResolve', id: f.id }))), 'securityResolve', f.id)
+            : null,
+        ],
+      },
+    ],
+    list.map(f => Object.assign({ open: () => openAt(f.file, f.line), context: { 'data-check': f.check, 'data-severity': f.severity } }, f)),
+    'Security findings'
   );
-}
 
 export function renderSecurity() {
   const report = state.securityReport;
@@ -78,7 +77,7 @@ export function renderSecurity() {
   if (!report) body.append(el('div', { className: 'empty flush' }, 'Scanning the configuration...'));
   else {
     body.append(el('div', { className: 'security-filters' }, tabBar(bySeverity, filter.severity, id => set({ severity: id }), 'Severity'), tabBar(byCheck, filter.check, id => set({ check: id }), 'Check')));
-    body.append(shown.length ? el('div', { className: 'findings', role: 'list' }, shown.map(finding)) : el('div', { className: 'empty flush' }, all.length ? 'No finding matches the filter' : 'No findings'));
+    body.append(shown.length ? findingsTable(shown) : el('div', { className: 'empty flush' }, all.length ? 'No finding matches the filter' : 'No findings'));
   }
   return el(
     'section',
