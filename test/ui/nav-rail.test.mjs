@@ -88,20 +88,6 @@ test('the rail holds the logo, the top-bar actions, every region and top-level g
   assert.equal(pair.rail, pair.nav);
 });
 
-test("the rail's gear opens VS Code's Settings editor on the extension's settings", T, async () => {
-  await s.click('.rail-top button[aria-label="Harness settings"]');
-  let query = '';
-  for (let i = 0; i < 40 && !query.trim(); i++) {
-    query = await s.pageEv(() => (document.querySelector('.settings-editor .suggest-input-container .view-lines')?.textContent || '').replace(/ /g, ' '));
-    if (!query.trim()) await sleep(250);
-  }
-  assert.match(query, /@ext:integrations-at\.claude-harness/);
-  await s.pageEv(() => [...document.querySelectorAll('.tab')].find(t => /^Settings\b/.test(t.getAttribute('aria-label') || ''))?.querySelector('.tab-actions .action-label')?.click());
-  await s.openPanel();
-  await s.waitFor(D => D.querySelector('.sidebar .list [data-nav="s|global|skill"]'));
-  await settled(72);
-});
-
 test('the collapsed state survives a webview reload', T, async () => {
   await palette('Developer: Reload Webviews');
   await s.waitFor(D => D.querySelector('.sidebar .list [data-nav="s|global|skill"]'));
@@ -189,4 +175,20 @@ test('the width eases over about 180ms; with reduced motion it changes at once',
   } finally {
     await media('no-preference');
   }
+});
+
+// Last in the file: VS Code opens Settings in a second editor group and closing it does not give the layout back, so the mouse tests above must run first.
+test("the rail's gear opens VS Code's Settings editor on the extension's settings", T, async () => {
+  if (await width() !== 72) { await s.mouse('.sidebar-head .nav-toggle'); await settled(72); }
+  await s.click('.rail-top button[aria-label="Harness settings"]');
+  let query = '';
+  for (let i = 0; i < 40 && !query.trim(); i++) {
+    query = await s.pageEv(() => (document.querySelector('.settings-editor .suggest-input-container .view-lines')?.textContent || '').replace(/ /g, ' '));
+    if (!query.trim()) await sleep(250);
+  }
+  assert.match(query, /@ext:integrations-at\.claude-harness/);
+  await s.pageEv(() => [...document.querySelectorAll('.tab')].find(t => /^Settings/.test(t.getAttribute('aria-label') || ''))?.querySelector('.tab-actions .action-label')?.click());
+  await s.openPanel();
+  await s.waitFor(D => D.querySelector('.sidebar .list [data-nav="s|global|skill"]'));
+  await settled(72);
 });
