@@ -1312,16 +1312,27 @@ export function activate(context: vscode.ExtensionContext): void {
     },
   };
 
-  // The activity bar icon is a button for the main panel: its view holds no tree, it opens the panel and puts back the side bar
-  // view the user had open, or hides the side bar again when it was hidden.
+  // The activity bar icon is a button for the main panel: its view holds no tree, it opens the panel as the first tab and closes
+  // the side bar, so the panel's own navigation is the only one on screen. A click while the panel is the active tab closes it,
+  // like a second click on an activity bar view; a click while it is behind another tab brings it forward. Closing it shows a
+  // side bar view again (see side-bar.ts). There is no click event: while the panel is open the side bar is closed, so every
+  // click shows this view again.
   const sideBar = trackSideBar(context, 'workbench.view.extension.claudeHarness');
   const treeView = vscode.window.createTreeView('claudeHarness.tree', { treeDataProvider: { getTreeItem: (n: vscode.TreeItem) => n, getChildren: () => [] } });
   context.subscriptions.push(
     treeView,
     treeView.onDidChangeVisibility(e => {
       if (!e.visible) return;
+      if (HarnessPanel.isActive()) {
+        // A panel opened by command has nothing to put back; the side bar must not stay on this empty view.
+        if (!HarnessPanel.hasOnClosed()) HarnessPanel.onClosed(() => void sideBar.restore(sideBar.snapshot()));
+        HarnessPanel.close();
+        return;
+      }
+      const before = HarnessPanel.hasOnClosed() ? undefined : sideBar.snapshot();
       HarnessPanel.show(context, host);
-      sideBar.restore();
+      void vscode.commands.executeCommand('workbench.action.closeSidebar');
+      if (!HarnessPanel.hasOnClosed()) HarnessPanel.onClosed(() => void sideBar.restore(before));
     })
   );
 

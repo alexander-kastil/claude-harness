@@ -10,6 +10,12 @@ All notable changes to Claude Harness are listed here, newest first. The format 
 - Environment variables: a page under Settings for the `env` block of the global `settings.json`, beside every variable Claude Code documents with its purpose; it shows the values VS Code's environment sets, masks secrets, and marks launch-only and deprecated variables. See [Environment variables](docs/env-vars.md).
 - Settings: the global `settings.json` is listed before it exists, and the first change in its form creates it.
 
+## [2.1.1]
+
+### Changed
+
+- The main window opens as the first tab of the first editor group however you open it, and the activity bar icon closes the side bar instead of putting back the view you had open. A second click on the icon closes the main window, or brings it forward when another tab is in front. Closing a main window opened from the icon shows the side bar again (the view VS Code saved when the window last closed, or the Explorer). Owner: "cuando lo abro si tengo otras pestañas abiertas se ponde al final y como es nav y detalle me toca luego cerrar el explores por lo que la vista se vuelve compleja" and "1. cerrar el explorer o al activity bar actual si hay. 2. abrir el webview y ponerlo como primero al lado izq, asi da el efecto como si fuera un activity bar". See [Main window](docs/main-window.md#open-the-main-window).
+
 ## [2.1.0] - 2026-12-01
 
 ### Added

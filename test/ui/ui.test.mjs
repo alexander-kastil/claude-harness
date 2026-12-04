@@ -2351,3 +2351,172 @@ test('a nav row pressed right after the panel comes back into view shows its det
     for (const file of made) fs.rmSync(file, { force: true });
   }
 });
+
+// The owner, 2026-12-01, translated: "open the webview and put it first on the left, so it feels like an activity bar".
+// The panel opens as the first tab of the first group, not pinned; the activity bar icon also closes the side bar, and closing the
+// panel puts back the side bar view from before the click.
+const layout = {
+  tabs: () =>
+    s.pageEv(() => {
+      const group = document.querySelector('.part.editor .editor-group-container');
+      return [...(group?.querySelectorAll('.tabs-container .tab') || [])].map(t => ({ name: t.getAttribute('aria-label') || t.textContent.trim(), pinned: t.classList.contains('sticky') }));
+    }),
+  sideBar: () =>
+    s.pageEv(() => {
+      const bar = document.querySelector('.part.sidebar');
+      if (!bar || !bar.getClientRects().length || bar.offsetWidth === 0) return 'hidden';
+      return (bar.querySelector('.composite.title .title-label')?.textContent || '').trim().toLowerCase();
+    }),
+  pressAt: async at => {
+    for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await s.page.send('Input.dispatchMouseEvent', { type, ...at, button: 'left', clickCount: 1 });
+  },
+  clickIcon: async () => {
+    const at = await s.pageEv(() => {
+      const a = [...document.querySelectorAll('.activitybar .action-item .action-label')].find(e => (e.getAttribute('aria-label') || '').startsWith('Claude Harness'));
+      const r = a.getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    });
+    await layout.pressAt(at);
+  },
+  // The button at the end of the Harness tab: the pin while it is pinned (pressing it unpins), then the close button.
+  tabButton: () =>
+    s.pageEv(() => {
+      const t = [...document.querySelectorAll('.tabs-container .tab')].find(x => /Claude Harness/.test(x.getAttribute('aria-label') || ''));
+      const b = t && t.querySelector('.tab-actions .action-label');
+      if (!b) return undefined;
+      const r = b.getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    }),
+  unpin: async () => {
+    if (!(await layout.tabs()).find(t => /Claude Harness/.test(t.name))?.pinned) return;
+    await layout.pressAt(await layout.tabButton());
+    await layout.until(async () => !(await layout.tabs()).find(t => /Claude Harness/.test(t.name))?.pinned, 'the panel tab was unpinned');
+  },
+  closePanel: async () => {
+    if (!(await layout.tabs()).some(t => /Claude Harness/.test(t.name))) return;
+    await layout.unpin();
+    await layout.pressAt(await layout.tabButton());
+    for (let i = 0; i < 20 && (await layout.tabs()).some(t => /Claude Harness/.test(t.name)); i++) await sleep(250);
+  },
+  // The first file tab of the first group, to make a file the active tab with a click.
+  fileTab: () =>
+    s.pageEv(() => {
+      const t = [...document.querySelectorAll('.part.editor .editor-group-container .tabs-container .tab')].find(x => !/Claude Harness/.test(x.getAttribute('aria-label') || ''));
+      const r = t.getBoundingClientRect();
+      return { x: r.left + 30, y: r.top + r.height / 2 };
+    }),
+  openFile: async file => {
+    await s.chord('p', { ctrl: true });
+    await s.page.send('Input.insertText', { text: file });
+    await sleep(1200);
+    for (const type of ['rawKeyDown', 'keyUp']) await s.page.send('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 });
+    await sleep(800);
+    // Quick Open opens a preview, which the next file would replace.
+    await layout.palette('View: Keep Editor');
+  },
+  // Ctrl+Shift+P, not F1: the webview hands the chord on to the workbench when it has the focus.
+  palette: async text => {
+    await s.chord('p', { ctrl: true, shift: true });
+    await sleep(400);
+    await s.page.send('Input.insertText', { text });
+    await sleep(700);
+    await s.chord('Enter');
+  },
+  // VS Code writes the side bar state to its database a moment after a change, and the extension reads it from there.
+  settle: () => sleep(2500),
+  until: async (check, what) => {
+    for (let i = 0; i < 40; i++) {
+      if (await check()) return;
+      await sleep(250);
+    }
+    assert.fail(what);
+  },
+};
+// First and not pinned: a pinned tab has to be unpinned before its close button closes it.
+const harnessFirst = async () => {
+  const tabs = await layout.tabs();
+  return /Claude Harness/.test(tabs[0]?.name || '') && !tabs[0].pinned;
+};
+const showExplorer = async () => {
+  await layout.palette('View: Show Explorer');
+  await layout.until(async () => (await layout.sideBar()) === 'explorer', 'the Explorer opened');
+  await layout.settle();
+};
+
+test('the panel opens as the first tab, not pinned, from a command, and keeps the Explorer', T, async () => {
+  const repo = path.join(s.root, 'repos', 'shop-api');
+  await layout.closePanel();
+  await showExplorer();
+  await layout.openFile(path.join(repo, 'CLAUDE.md'));
+  await layout.openFile(path.join(repo, '.mcp.json'));
+  // Earlier tests leave dirty untitled editors open, which Close All would stop on; only the files opened here count.
+  const files = (await layout.tabs()).filter(t => !/^Untitled/.test(t.name));
+  assert.equal(files.length, 2, `two files open: ${JSON.stringify(files)}`);
+  await s.chord('a', { ctrl: true, alt: true });
+  await layout.until(harnessFirst, `the panel tab is first, not pinned: ${JSON.stringify(await layout.tabs())}`);
+  assert.equal(await layout.sideBar(), 'explorer', 'a command leaves the Explorer in the side bar');
+  // Closing a panel a command opened leaves the side bar as it is.
+  await layout.closePanel();
+  await sleep(800);
+  assert.equal(await layout.sideBar(), 'explorer', 'closing it leaves the side bar as it is');
+});
+
+test('the activity bar icon closes the side bar, puts the panel first again after it moved, and closing it brings the Explorer back', T, async () => {
+  await showExplorer();
+  await layout.clickIcon();
+  await layout.until(harnessFirst, `the panel tab is first, not pinned: ${JSON.stringify(await layout.tabs())}`);
+  await layout.until(async () => (await layout.sideBar()) === 'hidden', 'the side bar closed');
+  // Moved to the end by hand: unpinned and pushed past the files.
+  // As many moves as it takes: earlier tests may leave untitled editors in the group.
+  for (let i = 0; i < 12 && !/Claude Harness/.test((await layout.tabs()).at(-1)?.name || ''); i++) {
+    for (const type of ['rawKeyDown', 'keyUp']) await s.page.send('Input.dispatchKeyEvent', { type, modifiers: 2 | 8, key: 'PageDown', code: 'PageDown', windowsVirtualKeyCode: 34, nativeVirtualKeyCode: 34 });
+    await sleep(300);
+  }
+  await layout.until(async () => /Claude Harness/.test((await layout.tabs()).at(-1)?.name || ''), `the panel tab moved to the end: ${JSON.stringify(await layout.tabs())}`);
+  // A file in front, so the click brings the panel forward instead of closing it.
+  await layout.pressAt(await layout.fileTab());
+  await sleep(500);
+  await layout.clickIcon();
+  await layout.until(harnessFirst, `the panel tab is back first: ${JSON.stringify(await layout.tabs())}`);
+  assert.equal(await layout.sideBar(), 'hidden', 'the side bar is still closed');
+  await layout.closePanel();
+  await layout.until(async () => (await layout.sideBar()) === 'explorer', 'closing the panel brought the Explorer back');
+});
+
+// Runs after the test above, which leaves two files open.
+test('the activity bar icon closes the panel when it is the active tab, and brings it forward when a file is', T, async () => {
+  await layout.closePanel();
+  await showExplorer();
+  await layout.clickIcon();
+  await layout.until(harnessFirst, 'the click opened the panel first');
+  await layout.until(async () => (await layout.sideBar()) === 'hidden', 'the side bar closed');
+  // A file in front: the click brings the panel back, first and active, and keeps the side bar closed.
+  await layout.pressAt(await layout.fileTab());
+  await layout.until(async () => !(await s.pageEv(() => /Claude Harness/.test(document.querySelector('.part.editor .tab.active')?.getAttribute('aria-label') || ''))), 'the file is the active tab');
+  await layout.clickIcon();
+  await layout.until(async () => (await harnessFirst()) && (await s.pageEv(() => /Claude Harness/.test(document.querySelector('.part.editor .tab.active')?.getAttribute('aria-label') || ''))), `the panel is first and active: ${JSON.stringify(await layout.tabs())}`);
+  await layout.until(async () => (await layout.sideBar()) === 'hidden', 'the side bar is still closed');
+  // The panel in front: the click closes it, and the Explorer comes back. A click right as the side bar closes is lost by
+  // VS Code, so the test waits as a hand would.
+  await sleep(1000);
+  await layout.clickIcon();
+  await layout.until(async () => !(await layout.tabs()).some(t => /Claude Harness/.test(t.name)), `the click closed the panel: ${await layout.sideBar()} ${JSON.stringify(await layout.tabs())}`);
+  await layout.until(async () => (await layout.sideBar()) === 'explorer', 'the Explorer is shown');
+});
+
+// VS Code saves whether the side bar is hidden only when the window closes, so the extension cannot tell a hidden side bar
+// from the Explorer at the moment of the click: closing the panel shows the Explorer.
+test('with the side bar hidden, the activity bar icon keeps it closed, and closing the panel shows the Explorer', T, async () => {
+  await layout.closePanel();
+  if ((await layout.sideBar()) !== 'hidden') await s.chord('b', { ctrl: true });
+  await layout.until(async () => (await layout.sideBar()) === 'hidden', 'the side bar is hidden');
+  await layout.clickIcon();
+  await layout.until(harnessFirst, 'the panel tab is first, not pinned');
+  await layout.until(async () => (await layout.sideBar()) === 'hidden', 'the side bar is closed after the click');
+  await layout.closePanel();
+  await layout.until(async () => (await layout.sideBar()) === 'explorer', 'closing the panel shows the Explorer');
+  // Left as the other tests expect: the panel open, the files closed.
+  await layout.palette('View: Close All Editors');
+  await s.openPanel();
+  await s.waitFor(D => D.querySelector('.overview-tabs'));
+});

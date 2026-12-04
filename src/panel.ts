@@ -225,20 +225,70 @@ export class HarnessPanel {
   private static readonly draws = new Map<string, { running: boolean; error?: string }>();
   private selected: string | undefined;
   private page: Page | undefined;
+  /** Run once when the panel closes: puts back the side bar the activity bar click closed. */
+  private closed: (() => void) | undefined;
 
   static show(context: vscode.ExtensionContext, host: PanelHost, id?: string): void {
     if (HarnessPanel.current) {
-      HarnessPanel.current.panel.reveal();
+      HarnessPanel.current.panel.reveal(vscode.ViewColumn.One);
       if (id) HarnessPanel.current.select(id);
+      void HarnessPanel.placeFirst();
       return;
     }
-    const panel = vscode.window.createWebviewPanel('claudeHarness.panel', 'Claude Harness', vscode.ViewColumn.Active, {
+    const panel = vscode.window.createWebviewPanel('claudeHarness.panel', 'Claude Harness', vscode.ViewColumn.One, {
       enableScripts: true,
       retainContextWhenHidden: true,
       localResourceRoots: [vscode.Uri.joinPath(context.extensionUri, 'media'), vscode.Uri.joinPath(context.extensionUri, 'node_modules', '@vscode', 'codicons', 'dist')],
     });
     panel.iconPath = vscode.Uri.joinPath(context.extensionUri, 'media', 'harness-tab.svg');
     HarnessPanel.current = new HarnessPanel(context, panel, host, id);
+    void HarnessPanel.placeFirst();
+  }
+
+  /** Something to run once when the open panel closes; a panel opened later starts with none. */
+  static onClosed(run: () => void): boolean {
+    const panel = HarnessPanel.current;
+    if (!panel || panel.closed) return false;
+    panel.closed = run;
+    return true;
+  }
+
+  /** Whether the open panel already has something to run when it closes. */
+  static hasOnClosed(): boolean {
+    return !!HarnessPanel.current?.closed;
+  }
+
+  /** Whether the panel is open and the tab in front of the active editor group. Not `panel.active`: that is whether the panel
+   *  has the focus, which a click in the activity bar has already taken away. */
+  static isActive(): boolean {
+    if (!HarnessPanel.current) return false;
+    const tab = vscode.window.tabGroups.activeTabGroup.activeTab;
+    return tab?.input instanceof vscode.TabInputWebview && tab.input.viewType.endsWith('claudeHarness.panel');
+  }
+
+  /** Closes the open panel; its close callback runs as when the tab is closed by hand. */
+  static close(): void {
+    HarnessPanel.current?.panel.dispose();
+  }
+
+  /** Moves the panel's tab to the first position of its group, so it sits on the left like an activity bar view. It is not
+   *  pinned, so it closes like any tab; new tabs open to the right of the active one, so nothing lands before it.
+   *  The workbench command acts on the active editor, so nothing moves unless that editor is this panel. */
+  private static async placeFirst(): Promise<void> {
+    const ours = () => {
+      const tab = vscode.window.tabGroups.activeTabGroup.activeTab;
+      return tab?.input instanceof vscode.TabInputWebview && tab.input.viewType.endsWith('claudeHarness.panel') ? tab : undefined;
+    };
+    // A panel just created or revealed becomes the active tab a moment later.
+    if (!ours()) {
+      await new Promise<void>(done => {
+        const timer = setTimeout(() => (sub.dispose(), done()), 1000);
+        const sub = vscode.window.tabGroups.onDidChangeTabs(() => ours() && (clearTimeout(timer), sub.dispose(), done()));
+      });
+    }
+    const tab = ours();
+    if (!tab || !HarnessPanel.current) return;
+    await vscode.commands.executeCommand('moveActiveEditor', { to: 'first', by: 'tab' });
   }
 
   static update(): void {
@@ -253,7 +303,10 @@ export class HarnessPanel {
 
   static showPage(context: vscode.ExtensionContext, host: PanelHost, page: Page): void {
     if (!HarnessPanel.current) HarnessPanel.show(context, host);
-    HarnessPanel.current!.panel.reveal();
+    else {
+      HarnessPanel.current.panel.reveal(vscode.ViewColumn.One);
+      void HarnessPanel.placeFirst();
+    }
     HarnessPanel.current!.selected = undefined;
     HarnessPanel.current!.page = page;
     HarnessPanel.current!.post({ type: 'page', ...page });
@@ -313,6 +366,9 @@ export class HarnessPanel {
     panel.webview.html = this.html();
     panel.onDidDispose(() => {
       HarnessPanel.current = undefined;
+      const closed = this.closed;
+      this.closed = undefined;
+      closed?.();
       // A question still open is cancelled, so the command that waits on it cleans up.
       [...this.asks.values()].forEach(answer => answer({ choice: 'cancel' }));
     });

@@ -15,9 +15,13 @@ The main window shows your global harness and each repository in one place. The 
 | Method | Result |
 | --- | --- |
 | **Claude Harness** in the status bar (bottom bar) | Opens the main window |
-| Claude Harness icon in the activity bar | Opens the main window, then puts back the side bar view you had open, or hides the side bar again when it was hidden |
+| Claude Harness icon in the activity bar | Opens the main window and closes the side bar, so the main window's own sidebar is the only navigation on screen. Click it again to close the main window, or to bring it forward when another tab is in front |
 | **Claude Harness: Open Claude Harness** in the command palette | Opens the main window |
 | Ctrl+Alt+A | Opens the main window |
+
+However you open it, the main window opens in the first editor group as the first tab. Files you open later open to its right, and if you move its tab, opening it again puts it back first. The tab is not pinned, so it closes like any other tab.
+
+Only the activity bar icon closes the side bar. When you close the main window, with its tab or with the icon, the side bar shows a view again: the one VS Code saved when you last closed the window, or the Explorer. VS Code saves whether the side bar was hidden only when the window closes, so a side bar hidden before the click comes back as the Explorer.
 
 ## Sidebar
 
