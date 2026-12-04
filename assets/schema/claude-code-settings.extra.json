@@ -1,0 +1,169 @@
+{
+  "$comment": "Keys the settings reference documents (https://code.claude.com/docs/en/settings-reference.md, read on 2026-12-01) and claude-code-settings.json from SchemaStore does not define yet. The settings form merges these under the schema; a key the schema defines wins. When the schema is refreshed, remove the keys it now defines (a unit test lists them).",
+  "properties": {
+    "appendPlugins": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "List the managed plugins whose mods run after every mod a user installs, in the listed order, as plugin-name@marketplace-name. An id listed in both prependPlugins and appendPlugins is prepended."
+    },
+    "autoCompactWindow": {
+      "type": "integer",
+      "minimum": 100000,
+      "description": "Set how full the context window gets, in tokens, before Claude Code compacts automatically. Claude Code caps the value at your model's context window. Unset, Claude Code picks a window tuned for your model."
+    },
+    "autoContinueAtUsageLimit": {
+      "type": "boolean",
+      "default": true,
+      "description": "After a claude.ai usage limit stops your session, wait in the open session and continue the task automatically after the reset. Requires Claude Code v2.1.234 or later."
+    },
+    "bashEditDiffEnabled": {
+      "type": "boolean",
+      "description": "Choose whether Claude Code records which files changed in a Git repository while a Bash command runs, shows their diff after the command, and passes the list to PostToolUse Bash hooks. Unset, it records changes in auto and bypassPermissions modes."
+    },
+    "bashOutputMaxChars": {
+      "type": "integer",
+      "minimum": 4000,
+      "maximum": 128000,
+      "description": "Set how many characters of a successful Bash or PowerShell command's output Claude receives inline; longer output is saved to a file and Claude gets a preview and the path. Unset, Claude receives up to 30,000 characters."
+    },
+    "crossSessionInbound": {
+      "type": "string",
+      "enum": ["accept", "hold", "refuse"],
+      "description": "Choose what this session does with messages from your other Claude Code sessions: accept delivers them, hold shows a notice without delivering, refuse drops them. Unset, Claude Code decides per message."
+    },
+    "desktopSessionCleanupPeriodDays": {
+      "type": "integer",
+      "minimum": 0,
+      "default": 0,
+      "description": "Set an age limit in days for the transcripts of sessions you started or last continued in Claude Desktop or Cowork; 0 sets no limit. Requires Claude Code v2.1.248 or later."
+    },
+    "dialogExpiry": {
+      "type": "string",
+      "enum": ["60s", "5m", "10m", "never"],
+      "default": "5m",
+      "description": "Set the deadline for dialogs Claude Code forwards to a remote client, such as a Remote Control or SDK host, and for the approval of a held cross-session message; never disables the deadline. Requires Claude Code v2.1.224 or later."
+    },
+    "enableWorkflows": {
+      "type": "boolean",
+      "description": "Turn dynamic workflows on or off for yourself when your plan's default isn't what you want. Unset, workflows are on unless you're on the Pro plan. Appears in /config as Dynamic workflows."
+    },
+    "feedbackDrafts": {
+      "type": "string",
+      "enum": ["notify", "quiet", "off"],
+      "default": "notify",
+      "description": "Control Claude-drafted feedback: notify shows a card when Claude queues a draft, quiet drafts without a card, off removes the SendFeedback tool."
+    },
+    "idleCompaction": {
+      "type": "boolean",
+      "default": true,
+      "description": "Compact a long conversation you've stepped away from, so your next message sends a summary instead of the whole conversation."
+    },
+    "isolatePeerMachines": {
+      "type": "boolean",
+      "description": "Require your approval before Claude's SendMessage reaches one of your sessions on another machine. The prompt appears even in bypassPermissions mode."
+    },
+    "maxEffortLevel": {
+      "type": "string",
+      "enum": ["low", "medium", "high", "xhigh", "max"],
+      "description": "Cap the effort level a session can use; any higher level runs at the cap. max sets no cap. When several scopes set a cap, the lowest applies."
+    },
+    "maxProseWidth": {
+      "type": "integer",
+      "minimum": 40,
+      "description": "Cap the width, in terminal columns, of the prose in Claude's responses so lines stay readable in a wide terminal; tables and code blocks keep the full width. Requires Claude Code v2.1.282 or later."
+    },
+    "modelPicker": {
+      "type": "object",
+      "description": "List the models the /model picker offers, in your order and under your labels, after the built-in lineup or instead of it: an options array of rows and an optional replaceBuiltInOptions Boolean."
+    },
+    "modelSettings": {
+      "type": "object",
+      "description": "Save settings per model: each model name maps to an object with effortLevel, maxEffortLevel or autoCompactWindow. /autocompact saves here. Requires Claude Code v2.1.251 or later."
+    },
+    "prependPlugins": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "List the managed plugins whose mods run before every mod a user installs, in the listed order, as plugin-name@marketplace-name."
+    },
+    "promptCacheTtl": {
+      "type": "string",
+      "enum": ["5m", "1h"],
+      "description": "Choose how long the prompt cache holds the main conversation: five minutes or an hour. Unset, each request gets its default lifetime."
+    },
+    "promptSuggestionEnabled": {
+      "type": "boolean",
+      "default": true,
+      "description": "Show or hide prompt suggestions, the grayed-out predictions in your prompt input."
+    },
+    "skipAutoPermissionPrompt": {
+      "type": "boolean",
+      "description": "Skip the one-time notice about auto mode that Claude Code shows when you first enter auto mode yourself."
+    },
+    "spellcheck": {
+      "type": "object",
+      "description": "Underline misspelled words in the prompt input with a spell checker you install: enabled, checker (aspell, hunspell, ispell or auto), language and color."
+    },
+    "sshHostCommands": {
+      "type": "array",
+      "items": { "type": "object" },
+      "description": "Add SSH connections whose host comes from a command to the Desktop environment selector; each entry has id, name and command, and optional sshIdentityFile and startDirectory. Only the desktop app reads this key."
+    },
+    "subagentPromptCacheTtl": {
+      "type": "string",
+      "enum": ["5m", "1h"],
+      "description": "Choose how long the prompt cache holds requests outside the main conversation, such as subagents, workflows, compaction and session titles: five minutes or an hour."
+    },
+    "switchModelsOnFlag": {
+      "type": "boolean",
+      "description": "Choose what happens when a safety classifier flags a request: true switches to the fallback model and continues, false pauses so you can choose. Unset, Claude Code switches automatically, though it may ask first."
+    },
+    "syncClaudeAiPlugins": {
+      "type": "boolean",
+      "description": "Set to false to stop downloading and loading the plugins enabled for your claude.ai account; in user settings it also moves the synced ones to ~/.claude/plugins/.trash/."
+    },
+    "syncClaudeAiSkills": {
+      "type": "boolean",
+      "description": "Set to false to stop downloading and loading the skills enabled for your claude.ai account; in user settings it also moves the synced ones to ~/.claude/skills/.trash/."
+    },
+    "terminalTitleFromRename": {
+      "type": "boolean",
+      "default": true,
+      "description": "Let the terminal tab title show the session name you set with /rename or --name; false keeps the title Claude Code generates from the conversation."
+    },
+    "timeFormat": {
+      "anyOf": [
+        { "type": "string", "enum": ["auto", "12-hour", "24-hour", "24-hour-utc"] },
+        { "type": "string", "pattern": "%" }
+      ],
+      "default": "auto",
+      "description": "Choose how Claude Code writes the times it shows: auto, 12-hour, 24-hour, 24-hour-utc, or a strftime pattern such as %H:%M."
+    },
+    "timeZone": {
+      "type": "string",
+      "description": "Show interface times in an IANA time zone, such as UTC or Europe/Dublin, instead of your system's. An unknown name falls back to the system time zone."
+    },
+    "ultracode": {
+      "type": "boolean",
+      "description": "Start sessions with ultracode on, so Claude plans a workflow for each substantive task. It applies only when dynamic workflows are enabled and your model supports xhigh effort."
+    },
+    "sandbox": {
+      "type": "object",
+      "properties": {
+        "allowNestedUserNamespaces": {
+          "type": "boolean",
+          "default": false,
+          "description": "Let sandboxed commands on Linux and WSL2 create user namespaces, which Chromium, Electron, a nested bubblewrap and unshare need. True turns off a security boundary."
+        }
+      }
+    },
+    "worktree": {
+      "type": "object",
+      "properties": {
+        "location": {
+          "type": "string",
+          "description": "Choose the folder on a remote machine where Desktop SSH sessions create their worktrees, as an absolute or ~/ path. Only the desktop app reads this key."
+        }
+      }
+    }
+  }
+}

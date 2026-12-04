@@ -37,6 +37,73 @@ export interface Detail {
   fields: Field[];
   knownFields: string[];
   body: string;
+  /** The form of the global settings.json; absent for every other file and from older hosts. */
+  form?: SettingsForm;
+}
+
+/** How a settings.json property is shown in the settings form. */
+export type SettingsControl = 'boolean' | 'string' | 'enum' | 'number' | 'integer' | 'stringList' | 'group' | 'link' | 'readonlyJson';
+
+/** The panel that edits a property the form only links to. */
+export type SettingsLink = 'permissions' | 'statusLine' | 'plugins' | 'marketplaces' | 'envVars';
+
+/** One property of the settings form, already classified by the host. */
+export interface SettingsFormRow {
+  /** The JSON path, dotted for a group's child: `model`, `attribution.commit`. */
+  key: string;
+  description: string;
+  control: SettingsControl;
+  /** The allowed values of an enum, or suggested values of a free string. */
+  options?: string[];
+  default?: unknown;
+  /** The value in the file; absent when the file does not define the key. */
+  value?: unknown;
+  defined: boolean;
+  deprecated: boolean;
+  /** Bounds of a number. */
+  minimum?: number;
+  maximum?: number;
+  link?: SettingsLink;
+  /** The properties of a group. */
+  children?: SettingsFormRow[];
+}
+
+/** The settings form of the global settings.json. */
+export interface SettingsForm {
+  /** The bundled schema's properties, in schema order, without the hidden ones. Keys the schema lacks stay in the JSON tab. */
+  rows: SettingsFormRow[];
+  /** Set when the file is not a JSON object: the form shows no controls. */
+  error?: string;
+  /** Why the last write from the form was refused; cleared by the next write. */
+  writeError?: { key: string; message: string };
+}
+
+/** One variable of the Environment variables page. A secret's values arrive masked; `envVarsReveal` asks for them in clear. */
+export interface EnvVarRow {
+  name: string;
+  /** The documentation's purpose; absent for a variable the catalog does not have. */
+  purpose?: string;
+  documented: boolean;
+  /** The value in the env block of the global settings.json; absent when the file does not set it. */
+  file?: string;
+  /** The value in the environment VS Code was started with; absent when it is not set there. */
+  env?: string;
+  secret: boolean;
+  /** Claude Code ignores it in every settings file: it reads it from the launch environment only. */
+  ignored: boolean;
+  /** The documentation says it was removed, is deprecated or has no effect. */
+  deprecated: boolean;
+}
+
+/** The Environment variables page: the env block of the global settings.json and the documented variables. */
+export interface EnvVarsData {
+  file: string;
+  exists: boolean;
+  /** Set when the file is not a JSON object: the page shows no controls. */
+  error?: string;
+  rows: EnvVarRow[];
+  /** Why the last write was refused; cleared by the next one. */
+  writeError?: { name: string; message: string };
 }
 
 /** Unsaved edits the webview hands over with a save or a navigation. */
@@ -264,6 +331,12 @@ export interface ModActivity {
 /** Webview to host. */
 export type ToHost =
   | { type: 'ready' }
+  // settings form: one key of the global settings.json, set or removed
+  | { type: 'settingsWrite'; id: string; key: string; value?: unknown; remove?: boolean }
+  // env vars: the page's data, one variable of the env block set or removed, a secret's values in clear
+  | { type: 'envVarsRead' }
+  | { type: 'envVarsWrite'; name: string; value?: string; remove?: boolean }
+  | { type: 'envVarsReveal'; name: string }
   | { type: 'select'; id?: string; pending?: Pending; /** Set when the open element is asked for again, to show it as a page: unsaved edits ask first, and the page returns to view mode. */ view?: boolean }
   | { type: 'save'; pending: Pending }
   | { type: 'configureTools'; id: string; key: string; value: string }
@@ -513,6 +586,9 @@ export type ToWebview =
   // permissions
   /** The permission rules of every scope. */
   | { type: 'permissionsData'; data: PermissionsData }
+  // env vars
+  | { type: 'envVarsData'; data: EnvVarsData }
+  | { type: 'envVarsRevealed'; name: string; file?: string; env?: string }
   /** The tools that asked for permission in the period, counted per rule pattern. */
   | { type: 'permissionsPrompted'; days: number; result: PromptedResult }
   | { type: 'scheduledRuns'; id: string; runs: ScheduledRuns }

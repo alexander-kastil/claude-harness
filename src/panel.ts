@@ -7,7 +7,10 @@ import { parseMarkdown } from './harness';
 import { Asset, COWORK_ID, COWORK_URL_CAPABILITIES, COWORK_URL_CONNECTORS, COWORK_URL_PLUGINS, COWORK_URL_SKILLS, Field, KindInfo, ScopeView, coworkBlock, fromFields, globalScope, isPluginCopy, kindInfo, mcpToken, readMarkdown, readText, toFields, writeMarkdown, writeText } from './harness';
 import { McpInfo, StdioConfig, expand, probeHttp, probeStdio, readResource } from './probe';
 import { analyzeSkill } from './slim';
+import * as fs from 'fs';
 import * as path from 'path';
+import { envWriteProblem, loadEnvCatalog, readEnvVars, revealEnvVar, writeEnvVar } from './env-vars';
+import { buildForm, docsUrl, findRow, loadSchema, validateSettingValue, writeSetting } from './settings-form';
 import { bearerFor, discover, isVarSet, oauthState, setUserVar, signIn as oauthSignIn, signOut as oauthSignOut, varRefs } from './mcp-auth';
 import { sessionToolsOf } from './mcp-session-tools';
 import { scanElicitation } from './mcp-elicitation';
@@ -18,7 +21,7 @@ import type { WorktreesReply, WorktreesRequest } from './worktrees';
 import type { SlimReport } from './shared/slim';
 import type { HuntInfo, HuntProposal } from './shared/hunt';
 import type { BrowserCard, BrowserHuntInfo } from './shared/browser-hunt';
-import type { Answer, Confirm, ConsolidateRoute,Detail, ModActivity, Page, PanelAsk, Pending, Progress, RepoTrace, ShareChoice, ShareOption, Standard, StyleDraft, ToHost, ToWebview, UsageMoreReply, UsageReply, UsageTotal } from './shared/messages';
+import type { Answer, Confirm, ConsolidateRoute,Detail, ModActivity, Page, EnvVarsData, PanelAsk, Pending, Progress, RepoTrace, SettingsForm, ShareChoice, ShareOption, Standard, StyleDraft, ToHost, ToWebview, UsageMoreReply, UsageReply, UsageTotal } from './shared/messages';
 import { pickTools, splitTools } from './tools';
 import { SCHEDULED_TEMPLATES_URL, SCHEDULED_URL, projectUrl, runUrl, taskUrl } from './cowork-scheduled';
 import type { ScheduledList, ScheduledRuns } from './cowork-scheduled';
@@ -394,13 +397,108 @@ export class HarnessPanel {
       return { asset, mode: 'markdown', fields: colorBelowTools(toFields(doc.data)), knownFields: info.fields, body: doc.body };
     }
     if (asset.kind === 'workflow' || asset.kind === 'hookScript') return { asset, mode: 'code', fields: [], knownFields: [], body: readText(asset.file) };
-    if (asset.kind === 'settings') return { asset, mode: 'settings', fields: [], knownFields: [], body: readText(asset.file) };
+    if (asset.kind === 'settings') {
+      const body = fs.existsSync(asset.file) ? readText(asset.file) : '';
+      return { asset, mode: 'settings', fields: [], knownFields: [], body, form: this.settingsForm(asset, body) };
+    }
     if (asset.kind === 'plugin') return { asset, mode: 'plugin', fields: [], knownFields: [], body: '' };
     if (asset.kind === 'mcp') {
       void this.probe(asset);
       return { asset, mode: 'mcp', fields: [], knownFields: [], body: asset.file ? this.jsonExcerpt(asset) : '' };
     }
     return { asset, mode: 'json', fields: [], knownFields: [], body: this.jsonExcerpt(asset) };
+  }
+
+  // settings form
+  private settingsWriteError: { key: string; message: string } | undefined;
+
+  /** The settings.json of the global harness folder: the only settings file that gets the form. */
+  private isGlobalSettings(asset: Asset): boolean {
+    return asset.kind === 'settings' && asset.scope === 'global' && path.basename(asset.file ?? '') === 'settings.json';
+  }
+
+  /** The schema and its supplement bundled with the extension; both are refreshed with each release, never at run time. */
+  private schemaFiles(): [schema: string, extra: string] {
+    const at = (name: string) => vscode.Uri.joinPath(this.context.extensionUri, 'assets', 'schema', name).fsPath;
+    return [at('claude-code-settings.json'), at('claude-code-settings.extra.json')];
+  }
+
+  private settingsForm(asset: Asset, body: string): SettingsForm | undefined {
+    if (!this.isGlobalSettings(asset)) return undefined;
+    try {
+      const form = buildForm(loadSchema(...this.schemaFiles()), fs.existsSync(asset.file) ? body : undefined);
+      if (this.settingsWriteError) form.writeError = this.settingsWriteError;
+      return form;
+    } catch (e) {
+      return { rows: [], error: `The settings schema could not be read: ${(e as Error).message}` };
+    }
+  }
+
+  /** One key of the global settings.json from the form, checked against its row first; the page gets the file as it is now. */
+  private settingsWrite(id: string, key: string, value: unknown, remove: boolean): void {
+    const asset = this.host.find(id);
+    if (!asset || !this.isGlobalSettings(asset)) return;
+    const form = this.settingsForm(asset, fs.existsSync(asset.file) ? readText(asset.file) : '');
+    const next = remove ? undefined : value;
+    let problem: string | undefined;
+    if (!form || form.error) problem = form?.error ?? 'The file has no form.';
+    else {
+      const row = findRow(form, key);
+      problem = row ? validateSettingValue(row, next) : `${key} is not in the form.`;
+    }
+    this.settingsWriteError = problem ? { key, message: problem } : undefined;
+    if (!problem) {
+      try {
+        writeSetting(asset.file, key.split('.'), next);
+      } catch (e) {
+        this.settingsWriteError = { key, message: (e as Error).message };
+      }
+    }
+    this.host.refresh();
+    if (this.selected === id) this.post({ type: 'detail', detail: this.detail(id), external: true });
+    this.settingsWriteError = undefined;
+  }
+
+  // env vars
+  private envVarsWriteError: { name: string; message: string } | undefined;
+
+  /** The global settings.json, as the Settings category lists it (it is listed even before it exists). */
+  private globalSettingsFile(): string {
+    const global = this.host.views().find(v => v.id === 'global');
+    const asset = global?.categories.find(c => c.kind === 'settings')?.items.find(a => a.name === 'settings.json');
+    return asset?.file ?? path.join(globalScope().root, 'settings.json');
+  }
+
+  private envCatalog() {
+    return loadEnvCatalog(vscode.Uri.joinPath(this.context.extensionUri, 'assets', 'env-vars', 'catalog.json').fsPath);
+  }
+
+  private envVarsData(): EnvVarsData {
+    const file = this.globalSettingsFile();
+    const text = fs.existsSync(file) ? readText(file) : undefined;
+    try {
+      const data = readEnvVars(this.envCatalog(), file, text, process.env);
+      if (this.envVarsWriteError) data.writeError = this.envVarsWriteError;
+      return data;
+    } catch (e) {
+      return { file, exists: text !== undefined, error: `The environment variables catalog could not be read: ${(e as Error).message}`, rows: [] };
+    }
+  }
+
+  /** One variable of the global env block, checked first; the page gets the file as it is now. */
+  private envVarsWrite(name: string, value: string | undefined): void {
+    const file = this.globalSettingsFile();
+    let problem: string | undefined;
+    try {
+      problem = envWriteProblem(this.envCatalog(), name, value);
+      if (!problem) writeEnvVar(file, name, value);
+    } catch (e) {
+      problem = (e as Error).message;
+    }
+    this.envVarsWriteError = problem ? { name, message: problem } : undefined;
+    this.host.refresh();
+    this.post({ type: 'envVarsData', data: this.envVarsData() });
+    this.envVarsWriteError = undefined;
   }
 
   private probes = new Map<string, Promise<McpInfo>>();
@@ -645,6 +743,22 @@ export class HarnessPanel {
         this.post({ type: 'detail', detail: this.selected ? this.detail(this.selected) : undefined });
         if (this.page && !this.selected) this.post({ type: 'page', ...this.page });
         return;
+      // settings form
+      case 'settingsWrite':
+        this.settingsWrite(m.id, m.key, m.value, m.remove === true);
+        return;
+      // env vars
+      case 'envVarsRead':
+        this.post({ type: 'envVarsData', data: this.envVarsData() });
+        return;
+      case 'envVarsWrite':
+        this.envVarsWrite(m.name, m.remove ? undefined : m.value ?? '');
+        return;
+      case 'envVarsReveal': {
+        const file = this.globalSettingsFile();
+        this.post({ type: 'envVarsRevealed', name: m.name, ...revealEnvVar(fs.existsSync(file) ? readText(file) : undefined, process.env, m.name) });
+        return;
+      }
       case 'select': {
         let saved = false;
         if (m.pending) {
@@ -1120,6 +1234,11 @@ export class HarnessPanel {
           const id = m.id && /^[\w-]+$/.test(m.id) ? m.id : undefined;
           const url = m.target === 'templates' ? SCHEDULED_TEMPLATES_URL : id && m.target === 'task' ? taskUrl(id) : id && m.target === 'project' ? projectUrl(id) : id && m.target === 'run' ? runUrl(id) : SCHEDULED_URL;
           void vscode.env.openExternal(vscode.Uri.parse(url));
+          return;
+        }
+        // settings form and env vars: the official documentation page; the host owns the URL, the webview only names the page.
+        if (m.command === 'openDocs') {
+          if (m.target === 'settings' || m.target === 'envVars') void vscode.env.openExternal(vscode.Uri.parse(docsUrl(m.target)));
           return;
         }
         if (m.command === 'openCowork') {

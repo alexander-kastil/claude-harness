@@ -92,6 +92,29 @@ Save checks the JSON first. Invalid JSON shows an error with the parser message,
 
 ![settings.json open in the editable JSON box](images/settings-edit.png)
 
+### The settings form
+
+The global `settings.json` (`~/.claude/settings.json`) opens on its **Form** tab. It lists every property Claude Code accepts in the file, set or not, with the description from the [settings schema](https://json.schemastore.org/claude-code-settings.json) and its default. The **JSON** tab beside it is the editable JSON box above. The tab you pick last is remembered. The `settings.json` and `settings.local.json` of a repo show the JSON tab only.
+
+![The Form tab of the global settings.json](images/settings-form.png)
+
+The properties sit in three sections: **Set**, **Not set** and **Edited on another page**. **Documentation** in the command bar opens the [settings](https://code.claude.com/docs/en/settings) page of the official documentation in your browser. Type in **Search properties** to narrow them by name or description, and turn on **Only set** to show only what the file defines. **Edited on another page** stays whole under Only set, so its links are always there.
+
+| Property | How the form shows it |
+| --- | --- |
+| On/off, text, number, a fixed choice, a list of text values | Edited in place |
+| `attribution`, `worktree`, `sandbox`, `voice`, `autoMode` | A group you open, with its properties edited in place |
+| `permissions`, `statusLine`, `enabledPlugins`, `extraKnownMarketplaces`, `env` | Read only, with a link to the [Permissions](permissions.md), [Status line](status-line.md), [Plugins](plugins.md), [Marketplaces](marketplace-health.md) or [Environment variables](env-vars.md) page |
+| `hooks`, `spinnerVerbs` and other complex values | Read only, as JSON |
+
+Each change writes its one key right away: a switch or a choice when you press it, a text or a number when you press Enter or leave the field. Comments, the order of the keys and the line endings of the file stay as they are, and the first change creates the file when it does not exist. A value the property cannot take, such as text in a number, shows its error under the property and the file stays unchanged. **Remove** takes a key out of the file, so Claude Code uses its default again. A change made to the file elsewhere shows in the form at once.
+
+The form hides the properties that do nothing in this file: those that take effect only in managed settings, such as `allowManagedHooksOnly`, and those Claude Code reads only from `~/.claude.json`, such as `diffTool`. They stay in the file and in the JSON tab.
+
+The schema comes with the extension and is updated with each release; the form never downloads it. The published schema lags behind Claude Code, so the extension adds the keys the [settings reference](https://code.claude.com/docs/en/settings-reference) documents and the schema does not have yet, such as `timeFormat` and `modelSettings`. A key of the file that neither defines, such as one newer than the release, is not in the form: the JSON tab shows it, and the form leaves it as it is.
+
+The global `settings.json` is listed under **Settings** even before it exists, as **not created yet**; the first change in its form creates it.
+
 **Claude Harness: Open Settings File...** lists every settings file, global and per repo, and opens the one you pick. See [Commands](commands.md#open-settings-file).
 
 ---
