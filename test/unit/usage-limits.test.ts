@@ -1,7 +1,7 @@
 import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  LIMITS_CACHE_MS, LimitsCache, capWindows, withCaps, READ_TIMEOUT_MS, UNAVAILABLE, USAGE_REQUEST, parseUsage, readUsageLimits, type SpawnLines, type UsageLimits
+  LIMITS_CACHE_MS, LimitsCache, capWindows, splitByModel, windowSpan, withBreakdown, withCaps, withSpend, READ_TIMEOUT_MS, UNAVAILABLE, USAGE_REQUEST, parseUsage, readUsageLimits, type SpawnLines, type UsageLimits
 } from '../../src/usage-limits';
 
 // 5.4: the spec's scenarios, in local time
@@ -203,4 +203,105 @@ test('readUsageLimits reports a timeout', async () => {
 test('readUsageLimits reports a process that exits without answering', async () => {
   const l = await readUsageLimits(fake([], { code: 1 }).spawn);
   assert.match(l.error ?? '', /exited early/);
+});
+
+// usage-limits-model-breakdown: the used share of a window split by model
+const close = (a: number | undefined, b: number) => assert.ok(Math.abs((a ?? NaN) - b) < 1e-9, `${a} != ${b}`);
+
+test('splitByModel: a subscription session splits its percentage by local cost, costliest first', () => {
+  const now = at(2, 18);
+  const w = { id: 'five_hour', label: 'Session (5 hr)', utilization: 0.05, resetsAt: at(2, 21) };
+  const spend = [{ at: at(2, 17), cost: 4, model: 'claude-sonnet-5-5' }, { at: at(2, 16, 30), cost: 6, model: 'claude-opus-5-5' }];
+  const { models } = splitByModel(w, spend, now);
+  assert.deepEqual(models?.map(m => m.model), ['claude-opus-5-5', 'claude-sonnet-5-5']);
+  close(models?.[0].share, 0.03);
+  close(models?.[0].cost, 6);
+  close(models?.[1].share, 0.02);
+  close(models?.reduce((n, m) => n + m.share, 0), 0.05);
+});
+
+test('splitByModel: an API key cap splits against the cap', () => {
+  const spend = [{ at: at(2, 13), cost: 4, model: 'opus' }, { at: at(2, 15, 30), cost: 2.2, model: 'haiku' }];
+  const now = at(2, 17);
+  const [w] = capWindows(spend, { fiveHour: 10 }, now);
+  const { models } = splitByModel(w, spend, now);
+  close(models?.[0].share, 0.4);
+  close(models?.[1].share, 0.22);
+});
+
+test('splitByModel: a response before the window starts is not counted', () => {
+  const w = { id: 'five_hour', label: 'Session (5 hr)', utilization: 0.1, resetsAt: at(2, 21) };
+  const spend = [{ at: at(2, 15, 30), cost: 3, model: 'opus' }, { at: at(2, 17), cost: 1, model: 'sonnet' }];
+  const { models } = splitByModel(w, spend, at(2, 18));
+  assert.deepEqual(models?.map(m => m.model), ['sonnet']);
+  close(models?.[0].share, 0.1);
+});
+
+test('windowSpan: from the reset minus the length, rolling without a reset, the local month', () => {
+  assert.equal(windowSpan('five_hour', at(2, 21), at(2, 18)), at(2, 16));
+  assert.equal(windowSpan('five_hour', undefined, at(2, 18)), at(2, 13));
+  assert.equal(windowSpan('month', new Date(2027, 0, 1).getTime(), at(2, 10)), at(1, 0));
+  assert.equal(windowSpan('seven_day_opus', undefined, at(2, 10)), undefined);
+});
+
+test('splitByModel: the month cap counts from the 1st', () => {
+  const spend = [{ at: at(30, 12, 0, 10), cost: 80, model: 'opus' }, { at: at(1, 9), cost: 15, model: 'sonnet' }];
+  const now = at(2, 10);
+  const [w] = capWindows(spend, { month: 100 }, now);
+  const { models } = splitByModel(w, spend, now);
+  assert.deepEqual(models?.map(m => m.model), ['sonnet']);
+  close(models?.[0].share, 0.15);
+});
+
+test('splitByModel: no breakdown without local spend or for a per-model window', () => {
+  const week = { id: 'seven_day', label: 'Weekly (7 day)', utilization: 0.12, resetsAt: at(7, 9) };
+  assert.equal(splitByModel(week, [], at(2, 10)).models, undefined);
+  const opus = { id: 'seven_day_opus', label: 'Weekly Opus', utilization: 0.3, resetsAt: at(7, 9) };
+  assert.equal(splitByModel(opus, [{ at: at(2, 9), cost: 5, model: 'opus' }], at(2, 10)).models, undefined);
+});
+
+test('withBreakdown: every window of the limits, at the time they were checked', () => {
+  const limits: UsageLimits = {
+    auth: 'subscription',
+    checkedAt: at(2, 18),
+    windows: [
+      { id: 'five_hour', label: 'Session (5 hr)', utilization: 0.05, resetsAt: at(2, 21) },
+      { id: 'seven_day_opus', label: 'Weekly Opus', utilization: 0.3, resetsAt: at(7, 9) }
+    ]
+  };
+  const out = withBreakdown(limits, [{ at: at(2, 17), cost: 2, model: 'opus' }]);
+  assert.equal(out.windows[0].models?.length, 1);
+  assert.equal(out.windows[1].models, undefined);
+});
+
+test('withBreakdown: the shares of every window add up to its percentage', () => {
+  const now = at(2, 18);
+  const limits: UsageLimits = {
+    auth: 'subscription', checkedAt: now,
+    windows: [
+      { id: 'five_hour', label: 'Session (5 hr)', utilization: 0.07, resetsAt: at(2, 21) },
+      { id: 'seven_day', label: 'Weekly (7 day)', utilization: 0.31, resetsAt: at(7, 9) }
+    ]
+  };
+  const spend = [
+    { at: at(2, 17), cost: 1.37, model: 'opus' }, { at: at(2, 16, 10), cost: 0.83, model: 'sonnet' },
+    { at: at(2, 17, 40), cost: 0.29, model: 'haiku' }, { at: at(1, 12), cost: 3.1, model: 'opus' }
+  ];
+  for (const w of withBreakdown(limits, spend).windows) {
+    assert.ok(w.models?.length, w.id);
+    close(w.models?.reduce((n, m) => n + m.share, 0), w.utilization);
+  }
+});
+
+test('withSpend: a failed spend read leaves the limits as read, and a failed breakdown keeps the caps', async () => {
+  const api: UsageLimits = { auth: 'apiKey', checkedAt: at(2, 10), windows: [] };
+  const failing = async (): Promise<never> => { throw new Error('EACCES'); };
+  assert.deepEqual(await withSpend(api, { month: 50 }, failing), api);
+  const sub: UsageLimits = { auth: 'subscription', checkedAt: at(2, 18), windows: [{ id: 'five_hour', label: 'Session (5 hr)', utilization: 0.05, resetsAt: at(2, 21) }] };
+  assert.deepEqual(await withSpend(sub, {}, failing), sub);
+  let reads = 0;
+  const once = async () => { if (reads++) throw new Error('second read'); return [{ at: at(2, 9), cost: 5, model: 'opus' }]; };
+  const capped = await withSpend(api, { month: 50 }, once);
+  assert.equal(capped.windows[0].id, 'month');
+  assert.equal(capped.windows[0].models, undefined);
 });

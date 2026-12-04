@@ -136,6 +136,10 @@ export interface State {
   usageLimits?: any;
   /** True while the host reads the limits. */
   usageLimitsLoading?: boolean;
+  /** `quota.warnPercent` and `quota.criticalPercent` from the host, for the bars' colours and marks. */
+  usageThresholds?: { warn: number; crit: number };
+  /** Ids of the limit windows whose by-model rows the user opened; all closed at first. */
+  usageLimitsOpen?: Set<string>;
   /** Redraws the overview's limits block and its Refresh command in place. */
   usageLimitsRefresh?: () => void;
   /** The desktop app's Cowork chats and artifacts; null while read, undefined before the nav asks. */
@@ -150,6 +154,8 @@ export interface State {
   coworkFilter?: string;
   /** Redraws the overview's session and repository blocks in place; set while the overview is built. */
   overviewRefresh?: () => void;
+  /** Replaces the overview's Marketplaces tile once the marketplaces are read. */
+  overviewMarketsRefresh?: () => void;
   kindPage?: any;
   sessionView: string;
   // teams

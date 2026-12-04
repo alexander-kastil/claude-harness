@@ -14,6 +14,15 @@ export interface LimitWindow {
   /** API key caps only: spend in the window and the cap, in USD. */
   spent?: number;
   cap?: number;
+  /** How the used share splits by model, from this machine's transcripts, costliest first; absent without local spend. */
+  models?: ModelShare[];
+}
+
+/** One model's part of a window: its cost at API list prices and its slice of `utilization` (the slices add up to it). */
+export interface ModelShare {
+  model: string;
+  cost: number;
+  share: number;
 }
 
 export interface UsageLimits {
@@ -66,6 +75,7 @@ export function parseUsage(response: unknown, now: number): UsageLimits {
 export interface SpendEntry {
   at: number;
   cost: number;
+  model?: string;
 }
 
 /** USD caps for API key sign-ins; unset or 0 means no cap. */
@@ -80,30 +90,83 @@ const HOUR = 60 * 60 * 1000;
 /** Long enough to cover the longest cap window, a 31-day month. */
 export const RECENT_SPEND_MS = 31 * 24 * HOUR;
 
+const WINDOW_MS: Record<string, number> = { five_hour: 5 * HOUR, seven_day: 7 * 24 * HOUR, thirty_day: 30 * 24 * HOUR };
+
+/** Start of the span a window counts: the local month from the 1st, the window's length before its reset, or rolling to `now`. */
+export function windowSpan(id: string, resetsAt: number | undefined, now: number): number | undefined {
+  if (id === 'month') {
+    const d = new Date(now);
+    return new Date(d.getFullYear(), d.getMonth(), 1).getTime();
+  }
+  const length = WINDOW_MS[id];
+  if (length === undefined) return undefined;
+  return resetsAt === undefined ? now - length : resetsAt - length;
+}
+
 /** Spend against each set cap: 5 hours, 7 days and 30 days rolling to `now`, the month from the 1st in local time. */
 export function capWindows(spend: SpendEntry[], caps: ApiCaps, now: number): LimitWindow[] {
   const d = new Date(now);
-  const monthStart = new Date(d.getFullYear(), d.getMonth(), 1).getTime();
   const nextMonth = new Date(d.getFullYear(), d.getMonth() + 1, 1).getTime();
-  const defs: { id: string; label: string; cap?: number; since: number; resetsAt?: number }[] = [
-    { id: 'five_hour', label: 'Last 5 hours', cap: caps.fiveHour, since: now - 5 * HOUR },
-    { id: 'seven_day', label: 'Last 7 days', cap: caps.sevenDay, since: now - 7 * 24 * HOUR },
-    { id: 'thirty_day', label: 'Last 30 days', cap: caps.thirtyDay, since: now - 30 * 24 * HOUR },
-    { id: 'month', label: 'This month', cap: caps.month, since: monthStart, resetsAt: nextMonth }
+  const defs: { id: string; label: string; cap?: number; resetsAt?: number }[] = [
+    { id: 'five_hour', label: 'Last 5 hours', cap: caps.fiveHour },
+    { id: 'seven_day', label: 'Last 7 days', cap: caps.sevenDay },
+    { id: 'thirty_day', label: 'Last 30 days', cap: caps.thirtyDay },
+    { id: 'month', label: 'This month', cap: caps.month, resetsAt: nextMonth }
   ];
   const out: LimitWindow[] = [];
-  for (const { id, label, cap, since, resetsAt } of defs) {
+  for (const { id, label, cap, resetsAt } of defs) {
     if (typeof cap !== 'number' || cap <= 0) continue;
+    const since = windowSpan(id, undefined, now) ?? now;
     const spent = spend.reduce((sum, e) => (e.at > since && e.at <= now ? sum + e.cost : sum), 0);
     out.push({ id, label, utilization: spent / cap, spent, cap, ...(resetsAt === undefined ? {} : { resetsAt }) });
   }
   return out;
 }
 
+/** Windows of one model family: their whole share is that model's, so they get no breakdown. */
+const PER_MODEL = new Set(['seven_day_opus', 'seven_day_sonnet']);
+
+/** The window with its used share split by model in proportion to the local cost inside its span; unchanged when there is none. */
+export function splitByModel(w: LimitWindow, spend: SpendEntry[], now: number): LimitWindow {
+  if (PER_MODEL.has(w.id)) return w;
+  // A cap window has no real reset to count back from (the month's is the next 1st): it counts its rolling span.
+  const since = windowSpan(w.id, w.cap === undefined ? w.resetsAt : undefined, now);
+  if (since === undefined) return w;
+  const costs = new Map<string, number>();
+  for (const e of spend) if (e.at > since && e.at <= now) costs.set(e.model ?? 'other', (costs.get(e.model ?? 'other') ?? 0) + e.cost);
+  const total = [...costs.values()].reduce((a, b) => a + b, 0);
+  if (!(total > 0)) return w;
+  const models = [...costs].map(([model, cost]) => ({ model, cost, share: (w.utilization * cost) / total })).sort((a, b) => b.cost - a.cost || a.model.localeCompare(b.model));
+  return { ...w, models };
+}
+
+/** Every window of the limits with its breakdown by model. */
+export const withBreakdown = (limits: UsageLimits, spend: SpendEntry[]): UsageLimits =>
+  limits.windows.length ? { ...limits, windows: limits.windows.map(w => splitByModel(w, spend, limits.checkedAt)) } : limits;
+
 /** An API key sign-in gets the cap windows; a subscription keeps the CLI's windows and ignores the caps. */
 export async function withCaps(limits: UsageLimits, caps: ApiCaps, spend: () => Promise<SpendEntry[]>): Promise<UsageLimits> {
   if (limits.auth !== 'apiKey' || !(caps.fiveHour || caps.sevenDay || caps.thirtyDay || caps.month)) return limits;
   return { ...limits, windows: capWindows(await spend(), caps, limits.checkedAt) };
+}
+
+/**
+ * The limits with their caps and per-model breakdown from one shared spend read. A failed read never breaks the
+ * block: without the caps it gives back the limits as read, without the breakdown the capped limits.
+ */
+export async function withSpend(limits: UsageLimits, caps: ApiCaps, spend: () => Promise<SpendEntry[]>): Promise<UsageLimits> {
+  let capped: UsageLimits;
+  try {
+    capped = await withCaps(limits, caps, spend);
+  } catch {
+    return limits;
+  }
+  if (!capped.windows.length) return capped;
+  try {
+    return withBreakdown(capped, await spend());
+  } catch {
+    return capped;
+  }
 }
 
 /** The last read, kept in memory for `LIMITS_CACHE_MS`: a fresh one is reused, `force` reads again, two callers share one read. */
@@ -127,6 +190,11 @@ export class LimitsCache {
 
   clear(): void {
     this.last = undefined;
+  }
+
+  /** The last read, however old, without reading. */
+  peek(): UsageLimits | undefined {
+    return this.last;
   }
 }
 

@@ -202,6 +202,8 @@ onMessage(m => {
     if (current) keepScroll(() => current.replaceWith(renderSidebar()));
     if ((state.page === 'marketplaces' || state.page === 'market') && !state.detail) renderMain();
     else if (state.page === 'kind' && !state.detail && state.kindPage && state.kindPage.refresh) state.kindPage.refresh();
+    // The overview's Marketplaces tile, in place, so the limits block and the lists keep their state.
+    else if (!state.detail && !state.repo && !state.page) state.overviewMarketsRefresh?.();
   } else if (m.type === 'worktrees') {
     // worktrees
     state.worktrees = { ...state.worktrees, [m.scope]: m };
@@ -262,9 +264,14 @@ onMessage(m => {
     if (!state.detail && (state.page === 'usage-history' || (state.repo && state.repoTab === 'history'))) renderMain();
   } else if (m.type === 'usageLimits') {
     state.usageLimits = m.limits;
+    state.usageThresholds = m.thresholds;
     state.usageLimitsLoading = false;
     // Only the overview shows the limits; it redraws the block in place, so the search keeps its focus.
     if (!state.detail && !state.repo && !state.page) state.usageLimitsRefresh?.();
+  } else if (m.type === 'usageToggle') {
+    // The status bar Usage item: on the overview it closes the panel, elsewhere it shows the overview and its limits.
+    if (!m.reveal && !state.detail && !state.repo && !state.page) vscode.postMessage({ type: 'command', command: 'closePanel' });
+    else showRepo(undefined);
   } else if (m.type === 'weekly') {
     state.weekly = m.list || [];
     if (!state.detail && state.repo && state.repoTab === 'models') renderMain();

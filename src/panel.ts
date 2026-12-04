@@ -3,6 +3,7 @@ import * as os from 'os';
 import { openTerminal, claudeCommand } from './terminals';
 import { coworkShown, listLimits } from './settings';
 import * as vscode from 'vscode';
+import { OPEN_EXTENSION_SETTINGS } from './extension-settings';
 import { parseMarkdown } from './harness';
 import { Asset, COWORK_ID, COWORK_URL_CAPABILITIES, COWORK_URL_CONNECTORS, COWORK_URL_PLUGINS, COWORK_URL_SKILLS, Field, KindInfo, ScopeView, coworkBlock, fromFields, globalScope, isPluginCopy, kindInfo, mcpToken, readMarkdown, readText, toFields, writeMarkdown, writeText } from './harness';
 import { McpInfo, StdioConfig, expand, probeHttp, probeStdio, readResource } from './probe';
@@ -128,6 +129,8 @@ export interface PanelHost {
   usageHistory?(): Promise<unknown>;
   /** The current usage limits, read through the `claude` CLI and cached for 2 minutes; `force` reads again. */
   usageLimits?(force?: boolean): Promise<UsageLimits>;
+  /** `quota.warnPercent` and `quota.criticalPercent`, for the Current limits bars. */
+  usageThresholds?(): { warn: number; crit: number };
   /** The Cowork sessions claude.ai lists, read with one GET. */
   coworkSessions?(): Promise<CloudSessions>;
   /** The Handover tool: inbox, sources, Claude's draft and Continue in terminal. */
@@ -276,6 +279,28 @@ export class HarnessPanel {
     const tab = vscode.window.tabGroups.activeTabGroup.activeTab;
     return tab?.input instanceof vscode.TabInputWebview && tab.input.viewType.endsWith('claudeHarness.panel');
   }
+
+  /** The status bar Usage item: opens the panel on the overview, shows the overview when the panel is behind another tab,
+   *  and when it is the active tab lets the webview decide, since only it knows the page: close on the overview, else go there. */
+  static toggleUsage(context: vscode.ExtensionContext, host: PanelHost): void {
+    const current = HarnessPanel.current;
+    if (current && HarnessPanel.isActive()) {
+      current.post({ type: 'usageToggle' });
+      return;
+    }
+    if (current) {
+      HarnessPanel.show(context, host);
+      current.selected = undefined;
+      current.page = undefined;
+      current.post({ type: 'usageToggle', reveal: true });
+      return;
+    }
+    HarnessPanel.show(context, host);
+    // A new webview is not listening yet: it goes to the overview once it says it is ready.
+    if (HarnessPanel.current) HarnessPanel.current.overviewOnReady = true;
+  }
+
+  private overviewOnReady = false;
 
   /** Closes the open panel; its close callback runs as when the tab is closed by hand. */
   static close(): void {
@@ -809,6 +834,8 @@ export class HarnessPanel {
         this.postState(true);
         this.post({ type: 'detail', detail: this.selected ? this.detail(this.selected) : undefined });
         if (this.page && !this.selected) this.post({ type: 'page', ...this.page });
+        if (this.overviewOnReady) this.post({ type: 'usageToggle', reveal: true });
+        this.overviewOnReady = false;
         return;
       // settings form
       case 'settingsWrite':
@@ -1084,7 +1111,7 @@ export class HarnessPanel {
         const limits = await this.host.usageLimits(m.force).catch(
           (): UsageLimits => ({ auth: 'unknown', windows: [], checkedAt: Date.now(), error: UNAVAILABLE })
         );
-        this.post({ type: 'usageLimits', limits });
+        this.post({ type: 'usageLimits', limits, thresholds: this.host.usageThresholds?.() ?? { warn: 75, crit: 90 } });
         return;
       }
       case 'session': {
@@ -1310,6 +1337,10 @@ export class HarnessPanel {
         return;
       }
       case 'command':
+        if (m.command === 'closePanel') {
+          HarnessPanel.close();
+          return;
+        }
         if (m.command === 'openFile' && m.id && m.rel) {
           const asset = this.host.find(m.id);
           if (asset?.dir) await vscode.commands.executeCommand('vscode.open', vscode.Uri.joinPath(vscode.Uri.file(asset.dir), ...m.rel.split('/')));
@@ -1330,6 +1361,11 @@ export class HarnessPanel {
           // usage limits: the Console's spend limits, and the API key cap settings
           if (m.target === 'console') void vscode.env.openExternal(vscode.Uri.parse(CONSOLE_LIMITS_URL));
           if (m.target === 'apiCaps') void vscode.commands.executeCommand('workbench.action.openSettings', 'claudeHarness.apiCaps');
+          return;
+        }
+        // the top bar's gear: the extension's own settings
+        if (m.command === 'openExtensionSettings') {
+          void vscode.commands.executeCommand(OPEN_EXTENSION_SETTINGS);
           return;
         }
         if (m.command === 'openCowork') {

@@ -529,7 +529,10 @@ export type ToWebview =
   | { type: 'weekly'; list: unknown }
   // usage-history
   | { type: 'usageHistory'; data: unknown }
-  | { type: 'usageLimits'; limits: UsageLimits }
+  /** `thresholds`: `quota.warnPercent` and `quota.criticalPercent`, the same the status bar item uses. */
+  | { type: 'usageLimits'; limits: UsageLimits; thresholds: { warn: number; crit: number } }
+  /** The status bar Usage item was clicked: the webview closes the panel on the overview, else shows the overview. `reveal` never closes. */
+  | { type: 'usageToggle'; reveal?: boolean }
   | ({ type: 'coworkChats' } & CoworkChats)
   | { type: 'coworkSessions'; data: CloudSessions }
   /** For `coworkChat`: none when the chat is gone. */

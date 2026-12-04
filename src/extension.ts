@@ -4,6 +4,7 @@ import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { restoreFiles } from './checkpoints';
+import { OPEN_EXTENSION_SETTINGS, openExtensionSettings } from './extension-settings';
 import { Shell, addLine, hasLine, pathWith, pathWithout, profileLine, psProfileFiles, removeLine, shimDir, shimFiles } from './cli-install';
 import { applyPull, applyTextPull, coworkDrift, planPull, planTaskPull } from './cli-cowork';
 import { Constitution } from './constitution';
@@ -94,7 +95,7 @@ import { calibratedWeek } from './weekly-limit';
 // usage-history
 import { readRecentSpend, usageHistory } from './usage-history-host';
 import { readFileOrUndefined } from './claude-status';
-import { LimitsCache, parseUsage, readUsageLimits, withCaps } from './usage-limits';
+import { LimitsCache, parseUsage, readUsageLimits, withSpend, type SpendEntry } from './usage-limits';
 import { spawnClaudeLines } from './usage-limits-host';
 import { Account, accountWeek, checkpointFiles, findAccountSession, importTranscript, listAccountSessions, listAccountSessionsAsync, parseAccounts, readSession, renameSession, planRewrites } from './sessions';
 import { STYLE_MODELS, StyleModel, draftStyle, stylePrompt, writeStyleDraft } from './style';
@@ -106,7 +107,7 @@ import { HarnessTree, Node, sessionText } from './tree';
 import { UsageIndex } from './usage';
 import type { Progress } from './usage';
 import { hookRows, hookTarget } from './usage-hooks';
-import { registerQuota } from './quota';
+import { quotaThresholds, registerQuota } from './quota';
 import { analyzeSkill, repairPrompt, repairQuestions, resolvePrompt, slimPrompt } from './slim';
 import { DRAW_SYSTEM, MARKET_PREFIX, PROCESS_SUFFIX, PROCESS_SYSTEM, contentHash, drawPrompt, drawSource, drawable, extractSvg, marketProcessPrompt, marketProcessText, marketText, processPrompt, processSource, readDrawing, writeDrawing } from './drawing';
 import type { SlimReport } from './shared/slim';
@@ -501,16 +502,19 @@ export function activate(context: vscode.ExtensionContext): void {
 
   // usage limits: asked of the claude CLI itself, which uses its own sign-in; the harness reads no credentials
   // With an API key, spend from this machine's transcripts is measured against the USD caps in the settings.
+  // The same spend, read once, splits every window's used share by model.
   const usageLimits = new LimitsCache(async () => {
     const caps = vscode.workspace.getConfiguration('claudeHarness.apiCaps');
     const account = accounts().find(a => a.root === global.root) ?? accounts()[0];
     // CLAUDE_HARNESS_USAGE_LIMITS names a JSON file holding a get_usage response, for the UI tests and screenshots.
     const fake = process.env.CLAUDE_HARNESS_USAGE_LIMITS;
     const read = fake ? parseUsage(JSON.parse(readFileOrUndefined(fake) ?? 'null'), Date.now()) : await readUsageLimits(spawnClaudeLines);
-    return withCaps(
+    let spend: Promise<SpendEntry[]> | undefined;
+    const recent = () => (spend ??= account ? readRecentSpend(account) : Promise.resolve([]));
+    return withSpend(
       read,
-      { fiveHour: caps.get<number>('fiveHour'), sevenDay: caps.get<number>('sevenDay'), thirtyDay: caps.get<number>('thirtyDay'),month: caps.get<number>('month') },
-      () => (account ? readRecentSpend(account) : Promise.resolve([]))
+      { fiveHour: caps.get<number>('fiveHour'), sevenDay: caps.get<number>('sevenDay'), thirtyDay: caps.get<number>('thirtyDay'), month: caps.get<number>('month') },
+      recent
     );
   });
 
@@ -600,6 +604,7 @@ export function activate(context: vscode.ExtensionContext): void {
     // usage-history
     usageHistory: () => usageHistory(accounts()),
     usageLimits: force => usageLimits.get(force),
+    usageThresholds: quotaThresholds,
     coworkSessions: () => fetchCloudSessions(global.root),
     scheduled: async () => {
       const list = await fetchScheduled(global.root);
@@ -1350,7 +1355,7 @@ export function activate(context: vscode.ExtensionContext): void {
   status.name = 'Claude Harness';
   status.text = '$(hubot) Claude Harness';
   status.tooltip = 'Open the Claude harness';
-  status.command = 'claudeHarness.open';
+  status.command = 'claudeHarness.toggle';
   status.show();
 
   const toolLenses: vscode.CodeLensProvider = {
@@ -1394,7 +1399,9 @@ export function activate(context: vscode.ExtensionContext): void {
   );
 
   context.subscriptions.push(
-    ...registerQuota({ root: () => global.root, state: context.globalState }),
+    ...registerQuota({ read: force => usageLimits.get(force), root: () => global.root, state: context.globalState }),
+    vscode.commands.registerCommand('claudeHarness.toggle', () => (HarnessPanel.isActive() ? HarnessPanel.close() : HarnessPanel.show(context, host))),
+    vscode.commands.registerCommand('claudeHarness.toggleUsage', () => HarnessPanel.toggleUsage(context, host)),
     ...registerShare({ root: () => global.root, scopes: () => scopes, assetOf, refresh, backupRoot }),
     ...registerDistributor({
       root: () => global.root,
@@ -1437,6 +1444,10 @@ export function activate(context: vscode.ExtensionContext): void {
       }
       if (e.affectsConfiguration('claudeHarness.lists')) HarnessPanel.update();
       if (e.affectsConfiguration('claudeHarness.apiCaps')) usageLimits.clear();
+      // New thresholds redraw the Current limits bars from the cached read, without reading again.
+      const cached = usageLimits.peek();
+      if (cached && (e.affectsConfiguration('claudeHarness.quota.warnPercent') || e.affectsConfiguration('claudeHarness.quota.criticalPercent')))
+        HarnessPanel.post({ type: 'usageLimits', limits: cached, thresholds: quotaThresholds() });
       if (e.affectsConfiguration('claudeHarness.cowork.show')) {
         setCoworkShown();
         HarnessPanel.update();
@@ -1739,6 +1750,9 @@ export function activate(context: vscode.ExtensionContext): void {
 
     vscode.commands.registerCommand('claudeHarness.installCommandLine', () => installCommandLine(context)),
     vscode.commands.registerCommand('claudeHarness.uninstallCommandLine', () => uninstallCommandLine(context)),
+
+    // The extension's own settings, in VS Code's Settings editor: the gear of the panel's top bar opens the same.
+    vscode.commands.registerCommand(OPEN_EXTENSION_SETTINGS, () => openExtensionSettings(vscode.commands.executeCommand, context.extension.id)),
 
     vscode.commands.registerCommand('claudeHarness.openSettings', async () => {
       const items = views.flatMap(v =>

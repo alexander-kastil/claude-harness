@@ -204,7 +204,7 @@ export function renderMarkets() {
     }
   }
   const add = iconBtn('add', 'Add marketplace...', () => (hideHover(), command('addMarketplace')));
-  return el('section', { className: 'main' }, countHead('package', 'Marketplaces', list ? plural(list.length, 'marketplace') : 'Reading...', add, iconBtn('refresh', 'Reload', () => vscode.postMessage({ type: 'marketplaces' }))), body);
+  return el('section', { className: 'main' }, countHead('package', 'Marketplaces', list ? plural(list.length, 'marketplace') : 'Reading...', iconBtn('arrow-left', 'Back to the overview', () => showRepo(undefined)), add, iconBtn('refresh', 'Reload', () => vscode.postMessage({ type: 'marketplaces' }))), body);
 }
 
 // One marketplace: a head like the Plugins page's, the drawing of what it offers with its Harness and Process toggle, and its plugins.

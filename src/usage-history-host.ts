@@ -12,6 +12,7 @@ interface Counted {
   at: number;
   cost: number;
   tokens: number;
+  model: string;
 }
 
 const files = new Map<string, { mtime: number; size: number; entries: Counted[] }>();
@@ -61,6 +62,7 @@ async function eachEntry(account: Account, since: number, now: number, visit: (f
       const entries = weekEntries(await readRecords(file).catch(() => [])).map(e => ({
         key: e.key,
         at: e.at,
+        model: e.model,
         cost: messageCost(e.model, e.usage),
         tokens: (e.usage.input_tokens ?? 0) + (e.usage.output_tokens ?? 0) + (e.usage.cache_read_input_tokens ?? 0) + (e.usage.cache_creation_input_tokens ?? 0),
       }));
@@ -83,10 +85,10 @@ export async function accountHistory(account: Account, now = Date.now()): Promis
   return { account: account.label, rows: [...rows.values()].sort((a, b) => a.day.localeCompare(b.day) || a.folder.localeCompare(b.folder)) };
 }
 
-/** Spend per response at API list prices over the last 31 days, for the API key caps; only files touched in that span are read. */
+/** Spend per response and model at API list prices over the last 31 days, for the caps and the per-model breakdown; only files touched in that span are read. */
 export async function readRecentSpend(account: Account, now = Date.now()): Promise<SpendEntry[]> {
   const out: SpendEntry[] = [];
-  await eachEntry(account, now - RECENT_SPEND_MS, now, (_folder, e) => out.push({ at: e.at, cost: e.cost }));
+  await eachEntry(account, now - RECENT_SPEND_MS, now, (_folder, e) => out.push({ at: e.at, cost: e.cost, model: e.model }));
   return out;
 }
 

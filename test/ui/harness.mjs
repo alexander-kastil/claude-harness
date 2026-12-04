@@ -163,8 +163,10 @@ export class Session {
 
   /** Runs the workbench command through the command palette-free route: the status bar item of the extension. */
   async openPanel() {
+    // The item toggles: a click while the panel is the active tab would close it.
     await this.pageEv(() => {
-      const el = [...document.querySelectorAll('.statusbar-item')].find(e => /Claude|Harness/.test(e.textContent));
+      if (/Claude Harness/.test(document.querySelector('.part.editor .tab.active')?.getAttribute('aria-label') || '')) return;
+      const el = [...document.querySelectorAll('.statusbar-item')].find(e => /Claude Harness/.test(e.textContent));
       (el.querySelector('a') || el).click();
     });
     for (let i = 0; i < 40; i++) {

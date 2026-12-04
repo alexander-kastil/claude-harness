@@ -47,7 +47,7 @@ const selectionSig = () =>
 // come from, which ends in the Marketplaces section. A kind not listed keeps its place after them.
 const NAV_ORDER = ['memory', 'rule', 'settings', 'outputStyle', 'agent', 'skill', 'command', 'workflow', 'mcp', 'hook', 'mod', 'plugin'];
 const navRank = kind => (NAV_ORDER.includes(kind) ? NAV_ORDER.indexOf(kind) : NAV_ORDER.length);
-const inNavOrder = view => ({ ...view, categories: [...view.categories].sort((a, b) => navRank(a.kind) - navRank(b.kind)) });
+export const inNavOrder = view => ({ ...view, categories: [...view.categories].sort((a, b) => navRank(a.kind) - navRank(b.kind)) });
 
 // `fold` toggles a head without opening anything; an item without one is toggled or opened by its click.
 const treeItem = (node, key, level, expanded, fold) => {
@@ -562,6 +562,13 @@ const navToggle = collapsed => {
   return b;
 };
 
+// The gear: the hover's second line says these are the extension's settings, the accessible name stays short.
+const settingsButton = () => {
+  const b = iconBtn('settings-gear', 'Harness settings\nVS Code settings of this extension', () => command('openExtensionSettings'));
+  b.setAttribute('aria-label', 'Harness settings');
+  return b;
+};
+
 // The top bar's buttons: the pages first, then the actions.
 const topActions = () => [
   iconBtn('home', 'Overview', () => {
@@ -576,6 +583,8 @@ const topActions = () => [
   foldAllButton(),
   iconBtn('add', 'New...', () => command('create')),
   iconBtn('refresh', 'Refresh', () => command('refresh')),
+  // The extension's own settings (claudeHarness.*) in VS Code's Settings editor, not Claude Code's settings.json files.
+  settingsButton(),
 ];
 
 function railInput(global, cowork, visibleRepos) {

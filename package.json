@@ -90,46 +90,6 @@
             "markdownDescription": "Show a notification, once per version, when a newer Claude Code is published on your `autoUpdatesChannel`. The **Claude CLI** row of the side bar shows the new version either way.",
             "order": 90
           },
-          "claudeHarness.apiCaps.fiveHour": {
-            "type": [
-              "number",
-              "null"
-            ],
-            "default": null,
-            "minimum": 0,
-            "markdownDescription": "With an API key sign-in: a cap in USD for the last 5 hours. **Usage history** shows this machine's spend at API list prices against it. Empty or 0 means no cap. Subscriptions use their own limits.",
-            "order": 91
-          },
-          "claudeHarness.apiCaps.sevenDay": {
-            "type": [
-              "number",
-              "null"
-            ],
-            "default": null,
-            "minimum": 0,
-            "markdownDescription": "With an API key sign-in: a cap in USD for the last 7 days. Empty or 0 means no cap.",
-            "order": 92
-          },
-          "claudeHarness.apiCaps.thirtyDay": {
-            "type": [
-              "number",
-              "null"
-            ],
-            "default": null,
-            "minimum": 0,
-            "markdownDescription": "With an API key sign-in: a cap in USD for the last 30 days. Empty or 0 means no cap.",
-            "order": 92
-          },
-          "claudeHarness.apiCaps.month": {
-            "type": [
-              "number",
-              "null"
-            ],
-            "default": null,
-            "minimum": 0,
-            "markdownDescription": "With an API key sign-in: a cap in USD for the current calendar month, reset on the 1st. Empty or 0 means no cap.",
-            "order": 93
-          },
           "claudeHarness.repoFolders": {
             "type": "array",
             "items": {
@@ -147,36 +107,6 @@
             "default": [],
             "markdownDescription": "Repo folders hidden with **Remove Repo...**. Adding the repo or its parent folder again shows it again.",
             "order": 3
-          },
-          "claudeHarness.plan": {
-            "type": "string",
-            "enum": [
-              "",
-              "pro",
-              "max",
-              "ultra",
-              "team-standard",
-              "team",
-              "api"
-            ],
-            "enumItemLabels": [
-              "Not set",
-              "Pro",
-              "Max",
-              "Ultra",
-              "Team Standard",
-              "Team Premium",
-              "API billing"
-            ],
-            "default": "",
-            "markdownDescription": "The plan of the Claude account in the global harness folder. Session cost is then shown against that plan's weekly limit estimate. Empty means no plan.",
-            "order": 4
-          },
-          "claudeHarness.weekStart": {
-            "type": "string",
-            "default": "",
-            "markdownDescription": "When the weekly limit of the main account resets, as weekday and UTC hour, for example `Mon 11:00`. The weekly summary counts from the last reset. Empty means a rolling 7 days.",
-            "order": 5
           },
           "claudeHarness.accounts": {
             "type": "array",
@@ -273,7 +203,7 @@
         }
       },
       {
-        "title": "Quota",
+        "title": "Usage & quota",
         "order": 3,
         "properties": {
           "claudeHarness.quota.enabled": {
@@ -300,7 +230,7 @@
           },
           "claudeHarness.quota.activeRefreshSeconds": {
             "type": "number",
-            "default": 60,
+            "default": 120,
             "minimum": 10,
             "maximum": 3600,
             "description": "Seconds between reads of the live limits while Claude was used in the last 10 minutes.",
@@ -308,11 +238,81 @@
           },
           "claudeHarness.quota.idleRefreshSeconds": {
             "type": "number",
-            "default": 120,
+            "default": 300,
             "minimum": 10,
             "maximum": 3600,
             "description": "Seconds between reads of the live limits while Claude is idle.",
             "order": 5
+          },
+          "claudeHarness.plan": {
+            "type": "string",
+            "enum": [
+              "",
+              "pro",
+              "max",
+              "ultra",
+              "team-standard",
+              "team",
+              "api"
+            ],
+            "enumItemLabels": [
+              "Not set",
+              "Pro",
+              "Max",
+              "Ultra",
+              "Team Standard",
+              "Team Premium",
+              "API billing"
+            ],
+            "default": "",
+            "markdownDescription": "The plan of the Claude account in the global harness folder. Session cost is then shown against that plan's weekly limit estimate. Empty means no plan.",
+            "order": 6
+          },
+          "claudeHarness.weekStart": {
+            "type": "string",
+            "default": "",
+            "markdownDescription": "When the weekly limit of the main account resets, as weekday and UTC hour, for example `Mon 11:00`. The weekly summary counts from the last reset. Empty means a rolling 7 days.",
+            "order": 7
+          },
+          "claudeHarness.apiCaps.fiveHour": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "default": null,
+            "minimum": 0,
+            "markdownDescription": "With an API key sign-in: a cap in USD for the last 5 hours. **Usage history** shows this machine's spend at API list prices against it. Empty or 0 means no cap. Subscriptions use their own limits.",
+            "order": 8
+          },
+          "claudeHarness.apiCaps.sevenDay": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "default": null,
+            "minimum": 0,
+            "markdownDescription": "With an API key sign-in: a cap in USD for the last 7 days. Empty or 0 means no cap.",
+            "order": 9
+          },
+          "claudeHarness.apiCaps.thirtyDay": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "default": null,
+            "minimum": 0,
+            "markdownDescription": "With an API key sign-in: a cap in USD for the last 30 days. Empty or 0 means no cap.",
+            "order": 10
+          },
+          "claudeHarness.apiCaps.month": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "default": null,
+            "minimum": 0,
+            "markdownDescription": "With an API key sign-in: a cap in USD for the current calendar month, reset on the 1st. Empty or 0 means no cap.",
+            "order": 11
           }
         }
       },
@@ -399,6 +399,16 @@
           "light": "media/claude-mark-light.svg",
           "dark": "media/claude-mark-dark.svg"
         }
+      },
+      {
+        "command": "claudeHarness.toggle",
+        "title": "Toggle Claude Harness",
+        "category": "Claude Harness"
+      },
+      {
+        "command": "claudeHarness.toggleUsage",
+        "title": "Toggle Claude Usage",
+        "category": "Claude Harness"
       },
       {
         "command": "claudeHarness.open",
@@ -528,6 +538,12 @@
         "command": "claudeHarness.uninstallCommandLine",
         "title": "Uninstall 'harness' Command Line",
         "category": "Claude Harness"
+      },
+      {
+        "command": "claudeHarness.openExtensionSettings",
+        "title": "Open Harness Settings",
+        "category": "Claude Harness",
+        "icon": "$(settings-gear)"
       },
       {
         "command": "claudeHarness.openSettings",
@@ -879,6 +895,14 @@
         }
       ],
       "commandPalette": [
+        {
+          "command": "claudeHarness.toggle",
+          "when": "false"
+        },
+        {
+          "command": "claudeHarness.toggleUsage",
+          "when": "false"
+        },
         {
           "command": "claudeHarness.addToClaudeContext",
           "when": "false"

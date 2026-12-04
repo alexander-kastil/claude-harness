@@ -53,8 +53,9 @@ const focusPanel = () => s.ev(D => D.defaultView.focus());
 test('the nav collapses to a 72px rail from the top bar, with its state in the toggle', T, async () => {
   assert.ok((await width()) >= 240, 'expanded by default');
   const bar = await s.ev(D => [...D.querySelectorAll('.sidebar-head button')].map(b => b.getAttribute('aria-label')));
-  assert.equal(bar[bar.length - 1], 'Collapse navigation', 'the collapse button ends the top bar, after Refresh');
-  assert.equal(bar[bar.length - 2], 'Refresh');
+  assert.equal(bar[bar.length - 1], 'Collapse navigation', 'the collapse button ends the top bar, after Harness settings');
+  assert.equal(bar[bar.length - 2], 'Harness settings');
+  assert.equal(bar[bar.length - 3], 'Refresh');
   const btn = await s.ev(D => { const b = D.querySelector('.sidebar-head .nav-toggle'); return { expanded: b.getAttribute('aria-expanded'), controls: b.getAttribute('aria-controls'), exists: !!D.getElementById(b.getAttribute('aria-controls')), glyph: b.firstChild.className }; });
   assert.deepEqual(btn, { expanded: 'true', controls: 'nav-pane', exists: true, glyph: 'codicon codicon-layout-sidebar-left-off' });
   await s.mouse('.sidebar-head .nav-toggle');
@@ -77,7 +78,7 @@ test('the rail holds the logo, the top-bar actions, every region and top-level g
     mismatched: [...D.querySelectorAll('.rail-list .rail-btn')].filter(b => !b.querySelector('.codicon') || !b.querySelector('.rail-count')).length,
     size: [...D.querySelectorAll('.rail-btn')].every(b => { const r = b.getBoundingClientRect(); const g = b.querySelector('.codicon').getBoundingClientRect(); const c = b.querySelector('.rail-count').getBoundingClientRect(); return Math.round(r.width) === 56 && Math.round(r.height) === 40 && c.left >= g.right; }) && [...D.querySelectorAll('.rail-top button')].every(b => Math.round(b.getBoundingClientRect().width) === 32 && Math.round(b.getBoundingClientRect().height) === 32),
   }));
-  assert.deepEqual(seen.top, ['Expand navigation', 'Overview', 'Marketplaces', 'Routines', 'Usage history', 'Collapse all', 'New...', 'Refresh', 'Expand navigation']);
+  assert.deepEqual(seen.top, ['Expand navigation', 'Overview', 'Marketplaces', 'Routines', 'Usage history', 'Collapse all', 'New...', 'Refresh', 'Harness settings', 'Expand navigation']);
   assert.ok(seen.regions.includes('region:code') && seen.regions.includes('region:repos'), `regions: ${seen.regions}`);
   assert.ok(seen.ids.includes('global|skill') && seen.ids.includes('markets'), `groups: ${seen.ids}`);
   assert.equal(seen.mismatched, 0);
@@ -85,6 +86,20 @@ test('the rail holds the logo, the top-bar actions, every region and top-level g
   // The count is the nav's own count: the full nav's Skills head says the same number.
   const pair = await s.ev(D => ({ rail: D.querySelector('.rail-btn[data-rail="global|skill"] .rail-count').textContent, nav: D.querySelector('[data-nav="s|global|skill"] .count').textContent }));
   assert.equal(pair.rail, pair.nav);
+});
+
+test("the rail's gear opens VS Code's Settings editor on the extension's settings", T, async () => {
+  await s.click('.rail-top button[aria-label="Harness settings"]');
+  let query = '';
+  for (let i = 0; i < 40 && !query.trim(); i++) {
+    query = await s.pageEv(() => (document.querySelector('.settings-editor .suggest-input-container .view-lines')?.textContent || '').replace(/ /g, ' '));
+    if (!query.trim()) await sleep(250);
+  }
+  assert.match(query, /@ext:integrations-at\.claude-harness/);
+  await s.pageEv(() => [...document.querySelectorAll('.tab')].find(t => /^Settings\b/.test(t.getAttribute('aria-label') || ''))?.querySelector('.tab-actions .action-label')?.click());
+  await s.openPanel();
+  await s.waitFor(D => D.querySelector('.sidebar .list [data-nav="s|global|skill"]'));
+  await settled(72);
 });
 
 test('the collapsed state survives a webview reload', T, async () => {

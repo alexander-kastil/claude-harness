@@ -8,16 +8,16 @@
 </tr>
 </table>
 
-Claude Harness has VS Code settings in four groups, **General**, **Terminals**, **Quota** and **Lists**. Find them under **Claude Harness** in the Settings editor. The six General settings control what Claude Harness lists. The two repo lists are stored in your user settings. Use **Add Repo** and **Remove Repo** to change them, because those commands update the settings for you.
+Claude Harness has VS Code settings in four groups, **General**, **Terminals**, **Usage & quota** and **Lists**. Find them under **Claude Harness** in the Settings editor, or press **Harness settings** (the gear icon) in the sidebar header. The six General settings control what Claude Harness lists and shows. The two repo lists are stored in your user settings. Use **Add Repo** and **Remove Repo** to change them, because those commands update the settings for you.
 
 | Setting | What it does | Default |
 | --- | --- | --- |
 | `claudeHarness.root` | The folder of the global harness. Empty means `~/.claude`. | Empty |
 | `claudeHarness.repoFolders` | Folders added with **Add Repo**. Each is a repo folder or a parent folder. | `[]` |
 | `claudeHarness.removedRepos` | Repo folders hidden with **Remove Repo**. Adding the repo or its parent folder again shows it. | `[]` |
-| `claudeHarness.plan` | The plan of the account in the global harness folder: Pro, Max, Ultra, Team Standard, Team Premium or API billing. | Empty |
-| `claudeHarness.weekStart` | When the weekly limit of the main account resets, as weekday and UTC hour, for example `Mon 11:00`. | Empty |
-| `claudeHarness.accounts` | More Claude accounts on this machine, each `{ "label", "path", "plan", "weekStart" }`. | `[]` |
+| `claudeHarness.accounts` | More Claude accounts on this machine, each `{ "label", "path", "plan", "weekStart" }`. See [Several accounts](#several-accounts). | `[]` |
+| `claudeHarness.cowork.show` | Shows the Cowork region in the sidebar. The toggle in the panel's tab bar sets it. | `true` |
+| `claudeHarness.claudeUpdates.notify` | Shows a notification, once per version, when a newer Claude Code is out. See [Claude CLI](claude-status.md). | `true` |
 
 Changing `claudeHarness.root` reloads the global harness from the new folder, and the new folder is watched for changes.
 
@@ -38,19 +38,37 @@ Every terminal Claude Harness opens (Open Claude Here, New Claude Terminal, Revi
 
 On Windows, **Claude Harness: Paste Image into Claude** (Ctrl+V while a terminal has focus) pastes a screenshot into Claude Code. When the clipboard holds an image and no text, the image is saved as a PNG in the `claude-harness-images` folder of your temp folder, and its path is typed into the terminal without pressing Enter. A clipboard with text pastes as usual.
 
-### Claude usage in the status bar
+### Usage & quota
 
-The status bar shows your Claude limits as `5h 12% · wk 47%`: the share used of the 5-hour session and of the weekly limit. The limits are read live from your Claude account with the sign-in that Claude Code keeps in the global harness folder, so nothing is shown while you are signed out. The item turns to the warning color at the warning share and to the error color at the critical share.
-
-Hover the item for one bar per limit, with the weekly limit of a single model on its own bar. The fill is the share used, the tick is how much of the window has passed, and the two lines mark the warning and critical shares. The time until the limit resets sits next to the bar: `hh:mm` for the 5-hour session and `dd:hh:mm` for the weekly limits. The card ends with the time of the last read. While a read fails, the item keeps the last values and says so. Click the item to open Claude Harness.
+These settings cover what Claude use costs and how close it is to a limit: the status bar item, the Current limits block of the overview, and the plan that session costs start from.
 
 | Setting | What it does | Default |
 | --- | --- | --- |
-| `claudeHarness.quota.enabled` | Shows the item and reads the limits. Turn it off to hide the item and stop the requests. | `true` |
-| `claudeHarness.quota.warnPercent` | The used share at which the item turns to the warning color and the bars turn amber. | `75` |
+| `claudeHarness.quota.enabled` | Shows the status bar item and reads the limits. Turn it off to hide the item and stop the requests. | `true` |
+| `claudeHarness.quota.warnPercent` | The used share at which the item turns to the warning color and the bars, in the hover and in Current limits, turn amber. | `75` |
 | `claudeHarness.quota.criticalPercent` | The used share at which the item turns to the error color and the bars turn red. Not lower than the warning share. | `90` |
-| `claudeHarness.quota.activeRefreshSeconds` | Seconds between reads while Claude was used in the last 10 minutes. | `60` |
-| `claudeHarness.quota.idleRefreshSeconds` | Seconds between reads while Claude is idle. | `120` |
+| `claudeHarness.quota.activeRefreshSeconds` | Seconds between reads while Claude was used in the last 10 minutes. | `120` |
+| `claudeHarness.quota.idleRefreshSeconds` | Seconds between reads while Claude is idle. | `300` |
+| `claudeHarness.plan` | The plan of the account in the global harness folder: Pro, Max, Ultra, Team Standard, Team Premium or API billing. | Empty |
+| `claudeHarness.weekStart` | When the weekly limit of the main account resets, as weekday and UTC hour, for example `Mon 11:00`. | Empty |
+| `claudeHarness.apiCaps.fiveHour` | With an API key sign-in: a cap in USD for the last 5 hours. See [Current limits](main-window.md#current-limits). | Empty |
+| `claudeHarness.apiCaps.sevenDay` | With an API key sign-in: a cap in USD for the last 7 days. | Empty |
+| `claudeHarness.apiCaps.thirtyDay` | With an API key sign-in: a cap in USD for the last 30 days. | Empty |
+| `claudeHarness.apiCaps.month` | With an API key sign-in: a cap in USD for the calendar month, reset on the 1st. | Empty |
+
+An empty cap, or 0, means no cap.
+
+#### Claude usage in the status bar
+
+The status bar shows your Claude limits with a short label for the plan, such as `Usage-Max 5h 12% · wk 47%`: the share used of the 5-hour session and of the weekly limit. The label is `Usage-Pro` or `Usage-Max` for a subscription, or just `Usage` when Claude Code names no plan.
+
+With an API key there is no such limit, so the item shows only when at least one `claudeHarness.apiCaps.*` cap is set. It then shows this machine's spend against each cap you set, such as `Usage-API 5h 30% · mo 12%`: `5h`, `7d` and `30d` for the rolling caps, `mo` for the calendar month. See [Current limits](main-window.md#current-limits).
+
+The item reads the same limits as the Current limits block, by asking the `claude` CLI, which uses its own sign-in. Claude Harness reads no credentials and calls no Anthropic endpoint. Each read starts `claude`, so the item reads every 2 minutes while Claude was used in the last 10 minutes and every 5 minutes otherwise, and a read the Current limits block made in the last 2 minutes is reused. The item turns to the warning color at the warning share and to the error color at the critical share. The two shares apply to the Current limits bars too.
+
+Hover the item for one bar per limit, with the weekly limit of a single model on its own bar. The fill is the share used, the tick is how much of the window has passed, and the two lines mark the warning and critical shares. The time until the limit resets sits next to the bar: `hh:mm` for the 5-hour session and `dd:hh:mm` for longer windows. A cap shows its spend in USD beside the share, and a rolling cap has no tick and no time to reset. The card names the plan and ends with the time of the last read. While a read fails, the item keeps the last values and says so.
+
+Click the item to see the limits: it opens the main window on the overview, goes to the overview from another page, and closes the main window when the overview is already in front.
 
 ### List lengths
 

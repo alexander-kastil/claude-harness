@@ -76,14 +76,70 @@ const closeCard = async () => {
   await s.chord('Escape');
   await s.waitFor(D => !D.querySelector('.cf'));
 };
+/** A message as the host sends it, dispatched in the webview. */
+const toWebview = msg => s.ev((D, msg) => D.defaultView.dispatchEvent(new MessageEvent('message', { data: msg })), msg);
 const read = rel => fs.readFileSync(path.join(claude(), rel), 'utf8');
 
 test('the panel opens on the overview with every tile counted and data in the lists', T, async () => {
   await home();
   await notBlank('overview');
   const tiles = await labels('.main .overview .tile');
-  assert.deepEqual(tiles.map(t => t.replace(/^\d+/, '')), ['Memory', 'Rules', 'Agents', 'Skills', 'Commands', 'Output Styles', 'Workflows', 'Hooks', 'Mods', 'MCP Servers', 'Plugins', 'Settings']);
-  assert.match(await text('.main-head .path'), /70 global assets · 5 repositories/);
+  // The nav's order of the global sections, then Marketplaces and Repositories.
+  assert.deepEqual(tiles.map(t => t.replace(/^(\d+|\.\.\.)/, '')), ['Memory', 'Rules', 'Settings', 'Output Styles', 'Agents', 'Skills', 'Commands', 'Workflows', 'MCP Servers', 'Hooks', 'Mods', 'Plugins', 'Marketplaces', 'Repositories']);
+  assert.match(await text('.main-head .path'), /70 global assets · 5 repositories/, 'marketplaces are not counted as assets');
+});
+
+test('the Marketplaces tile counts what the nav counts and opens the Marketplaces page by click and by Enter', T, async () => {
+  await home();
+  // The count arrives after the overview: the tile turns from "..." to the number in place.
+  const n = await s.waitFor(D => {
+    const t = D.querySelector('.main .overview .tile[data-tile="markets"] .n')?.textContent;
+    const nav = [...D.querySelectorAll('.sidebar .section-head')].find(h => h.querySelector('.label')?.textContent === 'Marketplaces')?.querySelector('.count')?.textContent;
+    return t && t !== '...' && t === nav ? t : false;
+  });
+  assert.match(n, /^\d+$/);
+  assert.equal(await s.ev(D => D.querySelector('.main .overview .tile[data-tile="markets"]').classList.contains('zero')), n === '0');
+  await go('.main .overview .tile[data-tile="markets"]', '', D => D.querySelector('.main-head h1')?.textContent === 'Marketplaces');
+  assert.ok(await s.ev(D => [...D.querySelectorAll('.sidebar .section-head.selected')].some(h => h.querySelector('.label')?.textContent === 'Marketplaces')), 'the nav head is selected');
+  // The page has the arrow back to the overview, as the type pages the other tiles open.
+  await go('.main-head [aria-label="Back to the overview"]', '', D => D.querySelector('.main-head h1')?.textContent === 'Claude Harness');
+  await home();
+  await s.ev(D => D.querySelector('.main .overview .tile[data-tile="markets"]').focus());
+  await s.chord('Enter');
+  await s.waitFor(D => D.querySelector('.main-head h1')?.textContent === 'Marketplaces');
+  // A list that arrives with the overview in view replaces the tile in place: the rest of the page is not drawn again.
+  // An empty list reads 0, dimmed. The real list is read again from the Marketplaces page afterwards.
+  await home();
+  await s.ev(D => (D.querySelector('.main-body').dataset.probe = 'kept'));
+  await toWebview({ type: 'marketplaces', list: [] });
+  await s.waitFor(D => D.querySelector('.main .overview .tile[data-tile="markets"] .n')?.textContent === '0');
+  assert.ok(await s.ev(D => D.querySelector('.main .overview .tile[data-tile="markets"]').classList.contains('zero')), 'a zero count is dimmed');
+  assert.equal(await s.ev(D => D.querySelector('.main-body').dataset.probe), 'kept', 'the tile is updated in place');
+  await go('.sidebar-head [aria-label="Marketplaces"]', '', D => D.querySelector('.main-head h1')?.textContent === 'Marketplaces');
+  await s.mouse('.main-head [aria-label="Reload"]');
+  await s.waitFor((D, want) => D.querySelector('.main-head .path')?.textContent === want, n + (n === '1' ? ' marketplace' : ' marketplaces'));
+});
+
+test('the Repositories tile counts the repositories, opens their tab by click and by Enter, and every tile takes one column', T, async () => {
+  await home();
+  assert.equal(await text('.main .overview .tile[data-tile="repos"] .n'), '5');
+  await s.ev(D => [...D.querySelectorAll('.overview-tabs .view-tab')].find(b => !b.textContent.includes('Repositories'))?.click());
+  await s.waitFor(D => !D.querySelector('.overview-tabs .view-tab.active')?.textContent.includes('Repositories'));
+  await s.ev(D => D.querySelector('.main .overview .tile[data-tile="repos"]').click());
+  await s.waitFor(D => D.querySelector('.overview-tabs .view-tab.active')?.textContent.includes('Repositories'));
+  await s.ev(D => [...D.querySelectorAll('.overview-tabs .view-tab')].find(b => !b.textContent.includes('Repositories'))?.click());
+  await s.waitFor(D => !D.querySelector('.overview-tabs .view-tab.active')?.textContent.includes('Repositories'));
+  await s.ev(D => D.querySelector('.main .overview .tile[data-tile="repos"]').focus());
+  await s.chord('Enter');
+  await s.waitFor(D => D.querySelector('.overview-tabs .view-tab.active')?.textContent.includes('Repositories'));
+  // With a search in progress every list is hidden: the tile clears the search, so the Repositories list shows.
+  await s.ev(D => { const i = D.querySelector('.overview-search input'); i.value = 'checkout'; i.dispatchEvent(new Event('input', { bubbles: true })); });
+  await s.waitFor(D => D.querySelector('.overview-search input').value === 'checkout');
+  await s.ev(D => D.querySelector('.main .overview .tile[data-tile="repos"]').click());
+  await s.waitFor(D => D.querySelector('.overview-search input').value === '' && [...D.querySelectorAll('.main .overview-list')].some(b => !b.hidden && b.textContent.includes('Repository')));
+  // No tile stretches: an incomplete last row keeps the width of the others.
+  const widths = await s.ev(D => [...D.querySelectorAll('.main .overview .tile')].map(t => Math.round(t.getBoundingClientRect().width)));
+  assert.equal(new Set(widths).size, 1, `tile widths: ${widths}`);
 });
 
 test('before the index exists the Used and Cost columns and the detail page agree, and Count usage builds it', T, async () => {
@@ -157,7 +213,8 @@ test('combined search finds harness assets and sessions, and says so when nothin
   assert.ok((await labels('.recent .row')).some(r => r.includes('shop-checkout')));
   await search('zzqqxx');
   await sleep(300);
-  const none = await s.ev(D => ({ groups: [...D.querySelectorAll('.main .group-label')].filter(g => g.getClientRects().length).length, empty: D.querySelector('.search-empty')?.innerText || '' }));
+  // Current limits sits above the search and keeps its heading; only the result groups count.
+  const none = await s.ev(D => ({ groups: [...D.querySelectorAll('.main .group-label')].filter(g => !g.closest('.usage-limits') && g.getClientRects().length).length, empty: D.querySelector('.search-empty')?.innerText || '' }));
   assert.equal(none.groups, 0, 'no empty group per source');
   assert.match(none.empty, /No match for "zzqqxx"/, 'one message names the search');
   assert.match(none.empty, /Searched \d+ harness items .* \d+ sessions/, 'and says what was searched');
@@ -1555,7 +1612,23 @@ test('the nav lists its sections in reading order with Marketplaces last above R
   assert.deepEqual(await labels('.sidebar .scope-block > .section-head .label'), ['Memory', 'Rules', 'Settings', 'Output Styles', 'Agents', 'Skills', 'Commands', 'Workflows', 'MCP Servers', 'Hooks', 'Mods', 'Plugins', 'Marketplaces']);
   // Cowork is a region of its own after the Code tree, before Repositories.
   assert.deepEqual(await s.ev(D => [...D.querySelectorAll('.sidebar .list [data-region]')].map(h => `${h.dataset.region}:${h.querySelector('.label').textContent}`)), ['code:Claude Code', 'cowork:Cowork', 'repos:Repositories']);
-  assert.deepEqual(await s.ev(D => [...D.querySelectorAll('.sidebar-head button')].map(b => b.getAttribute('aria-label'))), ['Overview', 'Marketplaces', 'Routines', 'Usage history', 'Collapse all', 'New...', 'Refresh', 'Collapse navigation']);
+  assert.deepEqual(await s.ev(D => [...D.querySelectorAll('.sidebar-head button')].map(b => b.getAttribute('aria-label'))), ['Overview', 'Marketplaces', 'Routines', 'Usage history', 'Collapse all', 'New...', 'Refresh', 'Harness settings', 'Collapse navigation']);
+  // The gear's hover says these are the extension's settings, not Claude Code's settings.json files.
+  assert.equal(await s.ev(D => D.querySelector('.sidebar-head button[aria-label="Harness settings"]').title), 'Harness settings\nVS Code settings of this extension');
+  // The gear opens VS Code's Settings editor on this extension's settings; the panel's own tab comes back after.
+  await s.click('.sidebar-head button[aria-label="Harness settings"]');
+  const query = await (async () => {
+    for (let i = 0; i < 40; i++) {
+      const q = await s.pageEv(() => (document.querySelector('.settings-editor .suggest-input-container .view-lines')?.textContent || '').replace(/ /g, ' '));
+      if (q.trim()) return q;
+      await new Promise(r => setTimeout(r, 250));
+    }
+    return `no Settings query; tabs: ${await s.pageEv(() => [...document.querySelectorAll('.tab')].map(t => t.getAttribute('aria-label')).join(' | '))}`;
+  })();
+  assert.match(query, /@ext:integrations-at\.claude-harness/);
+  await s.pageEv(() => [...document.querySelectorAll('.tab')].find(t => /^Settings\b/.test(t.getAttribute('aria-label') || ''))?.querySelector('.tab-actions .action-label')?.click());
+  await s.openPanel();
+  await home();
   // The Marketplaces head counts the marketplaces and opens Marketplace health, the way a global head opens its type page.
   await s.waitFor(D => D.querySelector('[data-nav="s|markets"] .count')?.textContent === '1');
   await go('.sidebar [data-nav="s|markets"]', '', D => D.querySelector('.main-head h1')?.textContent === 'Marketplaces');
@@ -2707,5 +2780,41 @@ test('with the side bar hidden, the activity bar icon keeps it closed, and closi
   // Left as the other tests expect: the panel open, the files closed.
   await layout.palette('View: Close All Editors');
   await s.openPanel();
+  await s.waitFor(D => D.querySelector('.overview-tabs'));
+});
+
+// The owner, 2026-12-03, translated: "the same behaviour as the activity bar: if it is open a click closes it and vice versa,
+// for the Claude Harness icon of the status bar too". Unlike the activity bar icon, it leaves the side bar alone.
+test('the Claude Harness status bar item closes the active panel, opens a closed one first, and brings it forward', T, async () => {
+  const clickItem = async () =>
+    layout.pressAt(
+      await s.pageEv(() => {
+        const r = [...document.querySelectorAll('.statusbar-item')].find(e => /Claude Harness/.test(e.textContent)).getBoundingClientRect();
+        return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+      })
+    );
+  const activeIsPanel = () => s.pageEv(() => /Claude Harness/.test(document.querySelector('.part.editor .tab.active')?.getAttribute('aria-label') || ''));
+  const repo = path.join(s.root, 'repos', 'shop-api');
+  await layout.closePanel();
+  await showExplorer();
+  await clickItem();
+  await layout.until(async () => (await harnessFirst()) && (await activeIsPanel()), `the click opened the panel first and active: ${JSON.stringify(await layout.tabs())}`);
+  assert.equal(await layout.sideBar(), 'explorer', 'the Explorer is still shown');
+  // A file in front: the click brings the panel forward on the page it showed.
+  await s.waitFor(D => D.querySelector('.overview-tabs'));
+  await s.mouse('.sidebar button', 'Usage history');
+  await s.waitFor(D => D.querySelector('.main-head h1')?.textContent === 'Usage history');
+  await layout.openFile(path.join(repo, 'CLAUDE.md'));
+  await layout.until(async () => !(await activeIsPanel()), 'the file is the active tab');
+  await clickItem();
+  await layout.until(activeIsPanel, 'the click brought the panel forward');
+  await s.waitFor(D => D.querySelector('.main-head h1')?.textContent === 'Usage history');
+  // The panel in front: the click closes it.
+  await clickItem();
+  await layout.until(async () => !(await layout.tabs()).some(t => /Claude Harness/.test(t.name)), 'the click closed the panel');
+  assert.equal(await layout.sideBar(), 'explorer', 'the Explorer is still shown');
+  await layout.palette('View: Close All Editors');
+  await s.openPanel();
+  await s.mouse('.sidebar button', 'Overview');
   await s.waitFor(D => D.querySelector('.overview-tabs'));
 });
