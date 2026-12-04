@@ -296,6 +296,10 @@ export const showPage = (page, extra) => {
     state.permissionsDir = state.permissionsDir || state.views.slice(1).find(v => v.local && v.id !== 'cowork')?.path;
     vscode.postMessage({ type: 'permissionsRead', dir: state.permissionsDir });
   }
+  // env vars
+  if (page === 'env-vars') vscode.postMessage({ type: 'envVarsRead' });
+  // claude status
+  if (page === 'claude-status') vscode.postMessage({ type: 'claudeStatusRead' });
   // security
   if (page === 'security') vscode.postMessage({ type: 'securityRead' });
   // syncTools

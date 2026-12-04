@@ -15,8 +15,29 @@ The Plugins section lists the plugins in the global harness and in each repo. Yo
 ## What is listed
 
 - The global Plugins section lists the plugins in `enabledPlugins` in `~/.claude/settings.json`, and the plugins installed for your user in `plugins/installed_plugins.json`.
-- A repo lists the plugins in `enabledPlugins` in its own `.claude/settings.json`.
+- A repo lists the plugins in `enabledPlugins` in its own `.claude/settings.json`, and the plugins installed for that repo with `--scope project` or `--scope local`.
 - The table has the columns Marketplace, Version and Enabled, with Changed and Scope where they apply. The Enabled column is a switch.
+
+### Installed here
+
+A plugin counts as installed in the current context when it has a user install, or a project or local install whose project folder is the open repository. The Plugins lists, the marketplace pages and the Install and Uninstall commands all use this rule. An install that belongs only to another project is not counted; a marketplace page shows it with a tag naming that project, or "unknown project" when an older Claude Code did not record the folder.
+
+## What a plugin page shows
+
+The **Contains** line of a plugin page counts its skills, agents, commands, MCP servers and hooks, and its LSP servers and output styles when it has any. Each has a tab:
+
+| Tab | What it lists |
+| --- | --- |
+| Skills, Agents | The plugin's skills and agents, with how often each was used |
+| Commands | The slash commands in its `commands/` folder. A command in a subfolder is named with a colon, such as `git:push`. |
+| Hooks | One row per event and matcher, such as `PostToolUse · Bash`, with the commands it runs in the **Runs** column. Read from `hooks/hooks.json` or the manifest's `hooks`. |
+| MCP servers | The servers it starts with Claude Code |
+| LSP servers | The language servers in its `.lsp.json` or the manifest's `lspServers`. Shown only when it has some. |
+| Output styles | The styles in its `output-styles/` folder. Shown only when it has some. |
+
+The commands and hooks of an enabled plugin also join the global **Commands** and **Hooks** lists, read-only, like its skills and agents (see below). The lists are empty while the plugin is disabled.
+
+The details of a command, and of a skill the slash menu lists, start with a **Run with** row: `/<name>` and a **Copy** button. For a plugin's item the hover names the `/<plugin>:<name>` form, which Claude Code accepts when two plugins use the same name.
 
 ## Turn a plugin on or off
 
@@ -35,7 +56,7 @@ Each agent of a plugin enabled in `~/.claude/settings.json` also appears in the 
 
 ## Install and uninstall
 
-Click the plus button on the **Plugins** header, or run **Claude Harness: Install Plugin...**, to install a plugin from your marketplaces. The **Uninstall** button on a plugin page and **Claude Harness: Uninstall Plugin...** uninstall it. From the plugin page a card under the button asks first; from the palette a VS Code dialog does. Both run the `claude plugin` command in a terminal. See [Commands](commands.md#install-and-uninstall-plugins).
+Click the plus button on the **Plugins** header, or run **Claude Harness: Install Plugin...**, to install a plugin from your marketplaces, or press **Install** on its row of a [marketplace page](marketplace-health.md#marketplace-page). Install asks for the scope: user, or project or local for the open repository. The **Uninstall** button on a plugin page and **Claude Harness: Uninstall Plugin...** uninstall it, with the scope it was installed with. From the plugin page a card under the button asks first; from the palette a VS Code dialog does. Both run the `claude plugin` command in a terminal. See [Commands](commands.md#install-and-uninstall-plugins).
 
 To see which installed plugins are behind their marketplace source, open [Marketplace health](marketplace-health.md). A plugin whose source is ahead of the installed copy has a **Sync plugin** button in the Sync column there, which refreshes the marketplace and updates the plugin, and **Sync all** in the column's header syncs every plugin that is ahead after one card. The right-click menu of a plugin has **Sync Plugin from Its Marketplace...** for one plugin. The same page renames a directory marketplace and re-registers its plugins.
 

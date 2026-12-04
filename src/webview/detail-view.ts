@@ -17,6 +17,7 @@ import { renderMain } from './main';
 import { eventsCard } from './map';
 import { modActivityOf } from './trace';
 import { renderMarkdown } from './markdown';
+import { settingsFormBody } from './settings-form';
 import type { MdHeading } from './markdown';
 import { fmtTokens, mentionedBy, mentionsOf, originText, refChip, resolve, resolveSpan, splitDescription, tokens } from './refs';
 import type { Entry } from './refs';
@@ -204,6 +205,34 @@ const DONE_KEYS = new Set(['name', 'description', 'tools', 'allowed-tools', 'dis
 // Frontmatter as labelled facts, each in words a reader understands at a glance.
 function factRows(a: Asset, draft: Draft): HTMLElement[] {
   const rows: HTMLElement[] = [];
+  // How to run it: a command, or a skill the slash menu lists, is typed as /<name> in the Claude prompt.
+  const hidden = draft.fields.some(f => f.key === 'user-invocable' && f.value === false);
+  if ((a.kind === 'command' || a.kind === 'skill') && !hidden) {
+    const slash = `/${a.name}`;
+    const plugin = skillPluginOf(a);
+    const copy = el(
+      'button',
+      {
+        type: 'button',
+        className: 'icon-btn',
+        'aria-label': `Copy ${slash}`,
+        title: `Copy\nPuts ${slash} on the clipboard.`,
+        onclick: (e: Event) => {
+          e.stopPropagation();
+          void navigator.clipboard?.writeText(slash);
+        },
+      },
+      icon('copy')
+    );
+    rows.push(
+      fact(
+        'Run with',
+        [el('code', { className: 'dv-slash' }, slash), copy],
+        'terminal',
+        `Run with\nType ${slash} in the Claude prompt.${plugin ? ` If another plugin has a command with the same name, use /${plugin}:${a.name}.` : ''}`
+      )
+    );
+  }
   for (const f of draft.fields) {
     if (DONE_KEYS.has(f.key)) continue;
     const v = f.value;
@@ -825,6 +854,12 @@ function pluginView(d: Detail): Child[] {
   const items = (kind: string) => (global?.categories.find(c => c.kind === kind)?.items || []).filter(x => x.source === 'plugin' && skillPluginOf(x) === short).map(x => ({ a: x, v: global }));
   const skills = items('skill');
   const agents = items('agent');
+  const commands = items('command');
+  const hooks = items('hook');
+  // Parts the panel has no list for: shown only when the plugin has them.
+  const lsp: string[] = a.pluginExtras?.lsp || [];
+  const styles: string[] = a.pluginExtras?.outputStyles || [];
+  const nameList = (title: string, names: string[]) => card(title, null, el('ul', { className: 'dv-namelist' }, names.map(n => el('li', {}, el('code', {}, n)))));
   const servers = (global?.categories.find(c => c.kind === 'mcp')?.items || []).filter(x => pluginOf(x) === short).map(x => ({ a: x, v: global }));
   const version = a.description.split(' · ')[1] || '';
   // Every render asks how often its elements were used, so the counts fill in from an existing index; open on the tab, it builds one.
@@ -846,7 +881,7 @@ function pluginView(d: Detail): Child[] {
     '',
     [a.enabled ? null : el('p', { className: 'dv-desc' }, 'Disabled: none of its skills, agents or servers load. Enable it to see them here.')],
     [market ? fact('Marketplace', market, 'extensions') : null, version ? fact('Version', `v${version}`, 'tag') : null, fact('Enabled', toggle, 'check')].filter((c): c is HTMLElement => !!c),
-    stats('Contains', [fact('Skills', String(skills.length), 'mortar-board', undefined, '', 'in every session'), fact('Agents', String(agents.length), 'hubot', undefined, '', 'Claude can delegate to'), fact('MCP servers', String(servers.length), 'server', undefined, '', 'started with Claude Code')])
+    stats('Contains', [fact('Skills', String(skills.length), 'mortar-board', undefined, '', 'in every session'), fact('Agents', String(agents.length), 'hubot', undefined, '', 'Claude can delegate to'), fact('Commands', String(commands.length), 'terminal', undefined, '', 'run with /'), fact('MCP servers', String(servers.length), 'server', undefined, '', 'started with Claude Code'), fact('Hooks', String(hooks.length), 'zap', undefined, '', 'run on Claude Code events'), lsp.length ? fact('LSP servers', String(lsp.length), 'symbol-class', undefined, '', 'code intelligence') : null, styles.length ? fact('Output styles', String(styles.length), 'paintcan', undefined, '', 'pick with /output-style') : null].filter((c): c is HTMLElement => !!c))
   );
   askDrawing(a);
   return [
@@ -855,6 +890,10 @@ function pluginView(d: Detail): Child[] {
     tabbed(a, [
       { id: 'skills', label: 'Skills', glyph: 'mortar-board', about: 'The skills the plugin adds to every session, with how often each was used.', count: skills.length, live: true, body: () => card('Skills', null, skills.length ? assetTable(skills, KIND_FACTS.skill, '', 'Skills', false, true) : el('div', { className: 'dv-empty' }, a.enabled ? 'No skills.' : 'Enable the plugin to list them.')) },
       { id: 'agents', label: 'Agents', glyph: 'hubot', about: 'The agents the plugin adds, which Claude can delegate to, with how often each was launched.', count: agents.length, live: true, body: () => card('Agents', null, agents.length ? assetTable(agents, KIND_FACTS.agent, '', 'Agents', false, true) : el('div', { className: 'dv-empty' }, a.enabled ? 'No agents.' : 'Enable the plugin to list them.')) },
+      { id: 'commands', label: 'Commands', glyph: 'terminal', about: 'The slash commands the plugin adds.', count: commands.length, live: true, body: () => card('Commands', null, commands.length ? assetTable(commands, KIND_FACTS.command, '', 'Commands', false, true) : el('div', { className: 'dv-empty' }, a.enabled ? 'No commands.' : 'Enable the plugin to list them.')) },
+      { id: 'hooks', label: 'Hooks', glyph: 'zap', about: 'The hooks the plugin runs on Claude Code events, with the commands each one starts.', count: hooks.length, live: true, body: () => card('Hooks', null, hooks.length ? assetTable(hooks, KIND_FACTS.hook, '', 'Hooks', false, true) : el('div', { className: 'dv-empty' }, a.enabled ? 'No hooks.' : 'Enable the plugin to list them.')) },
+      ...(lsp.length ? [{ id: 'lsp', label: 'LSP servers', glyph: 'symbol-class', about: 'The language servers the plugin gives Claude for code intelligence.', count: lsp.length, body: () => nameList('LSP servers', lsp) }] : []),
+      ...(styles.length ? [{ id: 'styles', label: 'Output styles', glyph: 'paintcan', about: 'The output styles the plugin adds.', count: styles.length, body: () => nameList('Output styles', styles) }] : []),
       pluginUsageTab(a, skills, agents),
       { id: 'servers', label: 'MCP servers', glyph: 'server', about: 'The MCP servers the plugin starts with Claude Code.', count: servers.length, body: () => card('MCP servers', null, servers.length ? assetTable(servers, KIND_FACTS.mcp, '', 'MCP servers', false, true) : el('div', { className: 'dv-empty' }, 'No MCP servers.')) },
       modActivityTab(a),
@@ -874,6 +913,16 @@ function codeView(d: Detail, body: string): Child[] {
     // The header badges already name the kind and the scope; the card appears when there is a description or an origin to add.
     hero(a, viewOf(a.scope) || undefined, undefined, a.description || ''),
     tabbed(a, [
+      // settings form: the global settings.json opens on its form; the tab picked last is remembered like any other.
+      d.form
+        ? {
+            id: 'form',
+            label: 'Form',
+            glyph: 'list-selection',
+            about: 'Every property Claude Code accepts in this file, set or not, with its description.',
+            body: ((form: NonNullable<Detail['form']>) => () => settingsFormBody({ ...d, form }))(d.form),
+          }
+        : null,
       {
         id: 'doc',
         label,

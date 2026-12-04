@@ -76,14 +76,70 @@ const closeCard = async () => {
   await s.chord('Escape');
   await s.waitFor(D => !D.querySelector('.cf'));
 };
+/** A message as the host sends it, dispatched in the webview. */
+const toWebview = msg => s.ev((D, msg) => D.defaultView.dispatchEvent(new MessageEvent('message', { data: msg })), msg);
 const read = rel => fs.readFileSync(path.join(claude(), rel), 'utf8');
 
 test('the panel opens on the overview with every tile counted and data in the lists', T, async () => {
   await home();
   await notBlank('overview');
   const tiles = await labels('.main .overview .tile');
-  assert.deepEqual(tiles.map(t => t.replace(/^\d+/, '')), ['Memory', 'Rules', 'Agents', 'Skills', 'Commands', 'Output Styles', 'Workflows', 'Hooks', 'Mods', 'MCP Servers', 'Plugins', 'Settings']);
-  assert.match(await text('.main-head .path'), /69 global assets · 5 repositories/);
+  // The nav's order of the global sections, then Marketplaces and Repositories.
+  assert.deepEqual(tiles.map(t => t.replace(/^(\d+|\.\.\.)/, '')), ['Memory', 'Rules', 'Settings', 'Output Styles', 'Agents', 'Skills', 'Commands', 'Workflows', 'MCP Servers', 'Hooks', 'Mods', 'Plugins', 'Marketplaces', 'Repositories']);
+  assert.match(await text('.main-head .path'), /70 global assets · 5 repositories/, 'marketplaces are not counted as assets');
+});
+
+test('the Marketplaces tile counts what the nav counts and opens the Marketplaces page by click and by Enter', T, async () => {
+  await home();
+  // The count arrives after the overview: the tile turns from "..." to the number in place.
+  const n = await s.waitFor(D => {
+    const t = D.querySelector('.main .overview .tile[data-tile="markets"] .n')?.textContent;
+    const nav = [...D.querySelectorAll('.sidebar .section-head')].find(h => h.querySelector('.label')?.textContent === 'Marketplaces')?.querySelector('.count')?.textContent;
+    return t && t !== '...' && t === nav ? t : false;
+  });
+  assert.match(n, /^\d+$/);
+  assert.equal(await s.ev(D => D.querySelector('.main .overview .tile[data-tile="markets"]').classList.contains('zero')), n === '0');
+  await go('.main .overview .tile[data-tile="markets"]', '', D => D.querySelector('.main-head h1')?.textContent === 'Marketplaces');
+  assert.ok(await s.ev(D => [...D.querySelectorAll('.sidebar .section-head.selected')].some(h => h.querySelector('.label')?.textContent === 'Marketplaces')), 'the nav head is selected');
+  // The page has the arrow back to the overview, as the type pages the other tiles open.
+  await go('.main-head [aria-label="Back to the overview"]', '', D => D.querySelector('.main-head h1')?.textContent === 'Claude Harness');
+  await home();
+  await s.ev(D => D.querySelector('.main .overview .tile[data-tile="markets"]').focus());
+  await s.chord('Enter');
+  await s.waitFor(D => D.querySelector('.main-head h1')?.textContent === 'Marketplaces');
+  // A list that arrives with the overview in view replaces the tile in place: the rest of the page is not drawn again.
+  // An empty list reads 0, dimmed. The real list is read again from the Marketplaces page afterwards.
+  await home();
+  await s.ev(D => (D.querySelector('.main-body').dataset.probe = 'kept'));
+  await toWebview({ type: 'marketplaces', list: [] });
+  await s.waitFor(D => D.querySelector('.main .overview .tile[data-tile="markets"] .n')?.textContent === '0');
+  assert.ok(await s.ev(D => D.querySelector('.main .overview .tile[data-tile="markets"]').classList.contains('zero')), 'a zero count is dimmed');
+  assert.equal(await s.ev(D => D.querySelector('.main-body').dataset.probe), 'kept', 'the tile is updated in place');
+  await go('.sidebar-head [aria-label="Marketplaces"]', '', D => D.querySelector('.main-head h1')?.textContent === 'Marketplaces');
+  await s.mouse('.main-head [aria-label="Reload"]');
+  await s.waitFor((D, want) => D.querySelector('.main-head .path')?.textContent === want, n + (n === '1' ? ' marketplace' : ' marketplaces'));
+});
+
+test('the Repositories tile counts the repositories, opens their tab by click and by Enter, and every tile takes one column', T, async () => {
+  await home();
+  assert.equal(await text('.main .overview .tile[data-tile="repos"] .n'), '5');
+  await s.ev(D => [...D.querySelectorAll('.overview-tabs .view-tab')].find(b => !b.textContent.includes('Repositories'))?.click());
+  await s.waitFor(D => !D.querySelector('.overview-tabs .view-tab.active')?.textContent.includes('Repositories'));
+  await s.ev(D => D.querySelector('.main .overview .tile[data-tile="repos"]').click());
+  await s.waitFor(D => D.querySelector('.overview-tabs .view-tab.active')?.textContent.includes('Repositories'));
+  await s.ev(D => [...D.querySelectorAll('.overview-tabs .view-tab')].find(b => !b.textContent.includes('Repositories'))?.click());
+  await s.waitFor(D => !D.querySelector('.overview-tabs .view-tab.active')?.textContent.includes('Repositories'));
+  await s.ev(D => D.querySelector('.main .overview .tile[data-tile="repos"]').focus());
+  await s.chord('Enter');
+  await s.waitFor(D => D.querySelector('.overview-tabs .view-tab.active')?.textContent.includes('Repositories'));
+  // With a search in progress every list is hidden: the tile clears the search, so the Repositories list shows.
+  await s.ev(D => { const i = D.querySelector('.overview-search input'); i.value = 'checkout'; i.dispatchEvent(new Event('input', { bubbles: true })); });
+  await s.waitFor(D => D.querySelector('.overview-search input').value === 'checkout');
+  await s.ev(D => D.querySelector('.main .overview .tile[data-tile="repos"]').click());
+  await s.waitFor(D => D.querySelector('.overview-search input').value === '' && [...D.querySelectorAll('.main .overview-list')].some(b => !b.hidden && b.textContent.includes('Repository')));
+  // No tile stretches: an incomplete last row keeps the width of the others.
+  const widths = await s.ev(D => [...D.querySelectorAll('.main .overview .tile')].map(t => Math.round(t.getBoundingClientRect().width)));
+  assert.equal(new Set(widths).size, 1, `tile widths: ${widths}`);
 });
 
 test('before the index exists the Used and Cost columns and the detail page agree, and Count usage builds it', T, async () => {
@@ -157,7 +213,8 @@ test('combined search finds harness assets and sessions, and says so when nothin
   assert.ok((await labels('.recent .row')).some(r => r.includes('shop-checkout')));
   await search('zzqqxx');
   await sleep(300);
-  const none = await s.ev(D => ({ groups: [...D.querySelectorAll('.main .group-label')].filter(g => g.getClientRects().length).length, empty: D.querySelector('.search-empty')?.innerText || '' }));
+  // Current limits sits above the search and keeps its heading; only the result groups count.
+  const none = await s.ev(D => ({ groups: [...D.querySelectorAll('.main .group-label')].filter(g => !g.closest('.usage-limits') && g.getClientRects().length).length, empty: D.querySelector('.search-empty')?.innerText || '' }));
   assert.equal(none.groups, 0, 'no empty group per source');
   assert.match(none.empty, /No match for "zzqqxx"/, 'one message names the search');
   assert.match(none.empty, /Searched \d+ harness items .* \d+ sessions/, 'and says what was searched');
@@ -896,6 +953,37 @@ const storeDrawing = (a, svg, pluginDir) => {
 };
 const SVG = name => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 240"><rect x="20" y="20" width="240" height="60" fill="none" stroke="currentColor"/><text x="36" y="56" fill="currentColor">${name}</text></svg>`;
 
+test('a plugin page lists its hooks and LSP servers, and a plugin without them has no LSP tab', T, async () => {
+  await openRow('Plugins', 'team-tools');
+  const tabsOf = () => s.waitFor(D => {
+    const tabs = [...D.querySelectorAll('.main [role="tab"]')].map(t => t.textContent.trim());
+    return tabs.length && tabs;
+  });
+  const tabs = await tabsOf();
+  assert.ok(tabs.some(t => /^Hooks\s*1$/.test(t)), `a Hooks tab with one hook: ${JSON.stringify(tabs)}`);
+  assert.ok(tabs.some(t => /^LSP servers\s*1$/.test(t)), `an LSP servers tab with one server: ${JSON.stringify(tabs)}`);
+  await s.click('.main [role="tab"]', 'Hooks');
+  const row = await s.waitFor(D => [...D.querySelectorAll('.main .at-row:not(.at-head)')].map(r => r.textContent).find(t => t.includes('PostToolUse')));
+  assert.match(row, /PostToolUse · Bash/);
+  assert.match(row, /node team-audit\.js/);
+  await s.click('.main [role="tab"]', 'LSP servers');
+  assert.equal(await s.waitFor(D => D.querySelector('.main .dv-namelist code')?.textContent), 'typescript');
+  await openRow('Plugins', 'delegation-mod');
+  const modTabs = await tabsOf();
+  assert.ok(!modTabs.some(t => t.startsWith('LSP servers')), `no LSP tab without LSP servers: ${JSON.stringify(modTabs)}`);
+});
+
+test('a command shows how to run it: /name with a copy button, a nested one with its colon', T, async () => {
+  for (const name of ['review', 'git:contribute-pr']) {
+    await openRow('Commands', name);
+    const run = await s.waitFor(D => {
+      const c = D.querySelector('.main .dv-slash');
+      return c && { text: c.textContent, copy: !!c.parentElement.querySelector(`[aria-label="Copy ${c.textContent}"]`) };
+    });
+    assert.deepEqual(run, { text: `/${name}`, copy: true });
+  }
+});
+
 test('agents, commands, workflows, mods, plugins, hooks and MCP servers have Draw with Claude in their Claude group, and a stored drawing of an agent or a plugin shows above its details', T, async () => {
   const both = ['Edit', 'Draw'];
   for (const [kind, name, claudeActions] of [['Agents', 'code-reviewer', [...both, 'Try it']], ['Commands', 'review', [...both, 'Try it']], ['Workflows', 'fan-out', both], ['Mods', 'delegation-mod', both], ['Plugins', 'old-helper', both], ['Hooks', 'Stop', ['Draw']], ['MCP Servers', 'filesystem', ['Draw']]]) {
@@ -1506,7 +1594,7 @@ test('the Marketplace page lists the marketplaces on disk first, under their own
     await s.waitFor(D => D.querySelector('.main-head h1')?.textContent === 'Marketplaces');
     await s.mouse('.main-head [aria-label="Reload"]');
     const order = await s.waitFor(D => {
-      const seq = [...D.querySelectorAll('.main-body .origin-label')].map(e => (e.classList.contains('market-heading') ? e.querySelector('.label').textContent.trim() : `#${e.querySelector('.label').textContent.trim()}`));
+      const seq = [...D.querySelectorAll('.main-body .origin-label, .main-body .at-row:not(.at-head) .at-label')].map(e => (e.classList.contains('at-label') ? e.textContent.trim() : `#${e.querySelector('.label').textContent.trim()}`));
       return seq.includes('local-kit') && seq;
     });
     assert.deepEqual(order.slice(0, 2), ['#Local, on disk', 'local-kit']);
@@ -1524,7 +1612,23 @@ test('the nav lists its sections in reading order with Marketplaces last above R
   assert.deepEqual(await labels('.sidebar .scope-block > .section-head .label'), ['Memory', 'Rules', 'Settings', 'Output Styles', 'Agents', 'Skills', 'Commands', 'Workflows', 'MCP Servers', 'Hooks', 'Mods', 'Plugins', 'Marketplaces']);
   // Cowork is a region of its own after the Code tree, before Repositories.
   assert.deepEqual(await s.ev(D => [...D.querySelectorAll('.sidebar .list [data-region]')].map(h => `${h.dataset.region}:${h.querySelector('.label').textContent}`)), ['code:Claude Code', 'cowork:Cowork', 'repos:Repositories']);
-  assert.deepEqual(await s.ev(D => [...D.querySelectorAll('.sidebar-head button')].map(b => b.getAttribute('aria-label'))), ['Overview', 'Marketplaces', 'Routines', 'Usage history', 'Collapse all', 'New...', 'Refresh', 'Collapse navigation']);
+  assert.deepEqual(await s.ev(D => [...D.querySelectorAll('.sidebar-head button')].map(b => b.getAttribute('aria-label'))), ['Overview', 'Marketplaces', 'Routines', 'Usage history', 'Collapse all', 'New...', 'Refresh', 'Harness settings', 'Collapse navigation']);
+  // The gear's hover says these are the extension's settings, not Claude Code's settings.json files.
+  assert.equal(await s.ev(D => D.querySelector('.sidebar-head button[aria-label="Harness settings"]').title), 'Harness settings\nVS Code settings of this extension');
+  // The gear opens VS Code's Settings editor on this extension's settings; the panel's own tab comes back after.
+  await s.click('.sidebar-head button[aria-label="Harness settings"]');
+  const query = await (async () => {
+    for (let i = 0; i < 40; i++) {
+      const q = await s.pageEv(() => (document.querySelector('.settings-editor .suggest-input-container .view-lines')?.textContent || '').replace(/ /g, ' '));
+      if (q.trim()) return q;
+      await new Promise(r => setTimeout(r, 250));
+    }
+    return `no Settings query; tabs: ${await s.pageEv(() => [...document.querySelectorAll('.tab')].map(t => t.getAttribute('aria-label')).join(' | '))}`;
+  })();
+  assert.match(query, /@ext:integrations-at\.claude-harness/);
+  await s.pageEv(() => [...document.querySelectorAll('.tab')].find(t => /^Settings\b/.test(t.getAttribute('aria-label') || ''))?.querySelector('.tab-actions .action-label')?.click());
+  await s.openPanel();
+  await home();
   // The Marketplaces head counts the marketplaces and opens Marketplace health, the way a global head opens its type page.
   await s.waitFor(D => D.querySelector('[data-nav="s|markets"] .count')?.textContent === '1');
   await go('.sidebar [data-nav="s|markets"]', '', D => D.querySelector('.main-head h1')?.textContent === 'Marketplaces');
@@ -1567,6 +1671,164 @@ test('a marketplace row opens its page: the head counts its plugins, Draw with C
   // A plugin row opens the plugin's page, whose Back returns to the marketplace.
   await go('.main-body .at-row', 'team-tools', D => D.querySelector('.main-head h1')?.textContent.startsWith('team-tools'));
   await go('.main .cmd-bar button', 'Back', D => D.querySelector('.main-head h1')?.textContent === 'acme-market');
+});
+
+// The marketplace actions: Add on the Marketplaces page, and Remove, search, Installed only and Install on a marketplace's page.
+const openAcme = async () => {
+  await home();
+  await unfoldMarkets();
+  await go('.sidebar [data-nav="k|acme-market"]', '', D => D.querySelector('.main-head h1')?.textContent === 'acme-market');
+  await s.mouse('.main-head [aria-label="Reload"]');
+  await s.waitFor(D => D.querySelector('.main-body .at-row:not(.at-head)'));
+};
+const typeSearch = text => s.ev((D, text) => { const i = D.querySelector('.market-filter input.market-search'); i.focus(); i.value = text; i.dispatchEvent(new Event('input', { bubbles: true })); return true; }, text);
+const setOnly = on => s.ev((D, on) => { const t = D.querySelector('.market-filter .sf-only input[role="switch"]'); if (t.checked !== on) t.click(); return true; }, on);
+const rows = () => labels('.main-body .at-row:not(.at-head) .at-label');
+
+/** Adds two catalog entries to acme-market: `java-kit`, not installed, and `side-kit`, installed only in another repo. */
+const withExtraPlugins = async run => {
+  const catalog = path.join(claude(), 'plugins', 'marketplaces', 'acme-market', '.claude-plugin', 'marketplace.json');
+  const registry = path.join(claude(), 'plugins', 'installed_plugins.json');
+  const before = [fs.readFileSync(catalog, 'utf8'), fs.readFileSync(registry, 'utf8')];
+  const c = JSON.parse(before[0]);
+  fs.writeFileSync(catalog, JSON.stringify({ ...c, plugins: [...c.plugins, { name: 'java-kit', description: 'Tools for Java services' }, { name: 'side-kit', description: 'Only in another repo' }] }));
+  const r = JSON.parse(before[1]);
+  fs.writeFileSync(registry, JSON.stringify({ ...r, plugins: { ...r.plugins, 'side-kit@acme-market': [{ scope: 'local', projectPath: path.join(s.root, 'elsewhere', 'sdk-java'), version: '1.0.0' }] } }));
+  try {
+    await run();
+  } finally {
+    fs.writeFileSync(catalog, before[0]);
+    fs.writeFileSync(registry, before[1]);
+  }
+};
+
+test('the Marketplaces page has an Add button with several marketplaces and with none', T, async () => {
+  await home();
+  assert.ok(await s.ev(D => !!D.querySelector('.sidebar [data-nav="s|markets"] [aria-label="Add marketplace..."]')), 'Add on the nav head');
+  await go('.sidebar-head [aria-label="Marketplaces"]', '', D => D.querySelector('.main-head h1')?.textContent === 'Marketplaces');
+  assert.ok(await s.waitFor(D => !!D.querySelector('.main-head [aria-label="Add marketplace..."]')), 'Add with marketplaces');
+  const file = path.join(claude(), 'plugins', 'known_marketplaces.json');
+  const before = fs.readFileSync(file, 'utf8');
+  fs.writeFileSync(file, '{}');
+  try {
+    await s.mouse('.main-head [aria-label="Reload"]');
+    await s.waitFor(D => D.querySelector('.main-head .path')?.textContent === '0 marketplaces');
+    assert.ok(await s.ev(D => !!D.querySelector('.main-head [aria-label="Add marketplace..."]')), 'Add in the empty state');
+  } finally {
+    fs.writeFileSync(file, before);
+    await s.mouse('.main-head [aria-label="Reload"]');
+    await s.waitFor(D => D.querySelector('.main-head .path')?.textContent === '1 marketplace');
+  }
+});
+
+test('the Marketplaces page is a summary table: no plugin rows, no Sync, Remove asks in a card, and a row opens the marketplace', T, async () => {
+  await home();
+  await go('.sidebar-head [aria-label="Marketplaces"]', '', D => D.querySelector('.main-head h1')?.textContent === 'Marketplaces');
+  const row = await s.waitFor(D => {
+    const r = [...D.querySelectorAll('.main-body .at-row:not(.at-head)')].find(x => /acme-market/.test(x.textContent));
+    // The Source column compacts away on a narrow page, which an earlier test can leave behind: its text is read from the DOM.
+    return r && { text: r.innerText.replace(/\s+/g, ' ').trim(), source: r.textContent.includes('github · acme/market'), rows: D.querySelectorAll('.main-body .at-row:not(.at-head)').length, sync: [...D.querySelectorAll('.main button')].some(b => /Sync/.test(b.textContent)) };
+  });
+  assert.equal(row.rows, 1, 'one row per marketplace, no plugin rows');
+  assert.equal(row.sync, false, 'no Sync on the summary');
+  assert.match(row.text, /acme-market .*3 3/);
+  assert.ok(row.source, 'the row names its source');
+  await s.mouse('.main-body [aria-label="Remove acme-market..."]');
+  const c = await s.waitFor(D => !!D.querySelector('.cf')).then(card);
+  assert.match(c.text, /team-tools@acme-market/);
+  await closeCard();
+  await go('.main-body .at-row:not(.at-head)', 'acme-market', D => D.querySelector('.main-head h1')?.textContent === 'acme-market');
+});
+
+test('Remove on a marketplace page names the installed plugins, and Cancel leaves the page as it was', T, async () => {
+  await openAcme();
+  const file = path.join(claude(), 'plugins', 'known_marketplaces.json');
+  const before = fs.readFileSync(file, 'utf8');
+  await s.mouse('.main-head [aria-label="Remove marketplace..."]');
+  const c = await s.waitFor(D => !!D.querySelector('.cf')).then(card);
+  assert.match(c.text, /Remove the marketplace acme-market/);
+  for (const p of ['team-tools@acme-market', 'delegation-mod@acme-market', 'old-helper@acme-market']) assert.match(c.text, new RegExp(p));
+  await closeCard();
+  assert.equal(await s.ev(D => D.querySelector('.main-head h1')?.textContent), 'acme-market');
+  assert.deepEqual(await rows(), ['delegation-mod', 'old-helper', 'team-tools']);
+  assert.equal(fs.readFileSync(file, 'utf8'), before);
+});
+
+test('a marketplace page searches by name and description, filters to installed, and says when nothing matches', T, async () => {
+  await withExtraPlugins(async () => {
+    await openAcme();
+    await s.waitFor(D => [...D.querySelectorAll('.main-body .at-label')].some(e => e.textContent === 'java-kit'));
+    await typeSearch('kit');
+    assert.deepEqual(await rows(), ['java-kit', 'side-kit']);
+    await typeSearch('JAVA');
+    assert.deepEqual(await rows(), ['java-kit'], 'by name, ignoring case');
+    await typeSearch('team skills');
+    assert.deepEqual(await rows(), ['team-tools'], 'by description');
+    await typeSearch('');
+    await setOnly(true);
+    assert.deepEqual(await rows(), ['delegation-mod', 'old-helper', 'team-tools'], 'installed only leaves out the other project install');
+    await typeSearch('kit');
+    assert.deepEqual(await rows(), [], 'toggle and search combine');
+    assert.equal(await s.ev(D => D.querySelector('.main-body .market-nomatch')?.textContent), 'No plugin matches.');
+    // The text and the toggle stay on a re-render.
+    await s.mouse('.main-head [aria-label="Reload"]');
+    await sleep(500);
+    assert.deepEqual(await s.ev(D => [D.querySelector('.market-filter input.market-search').value, D.querySelector('.market-filter .sf-only input').checked]), ['kit', true]);
+    await setOnly(false);
+    await typeSearch('');
+  });
+});
+
+test('a plugin that is not installed has Install, an installed one does not, and an install in another project is named', T, async () => {
+  await withExtraPlugins(async () => {
+    await openAcme();
+    const cells = await s.waitFor(D => {
+      const r = [...D.querySelectorAll('.main-body .at-row:not(.at-head)')];
+      if (!r.some(x => /java-kit/.test(x.textContent))) return false;
+      return Object.fromEntries(r.map(x => [x.querySelector('.at-label').textContent, { install: [...x.querySelectorAll('button')].some(b => b.textContent.trim() === 'Install'), tag: x.querySelector('.market-elsewhere')?.textContent.trim() ?? null }]));
+    });
+    assert.deepEqual(cells['java-kit'], { install: true, tag: null });
+    assert.deepEqual(cells['side-kit'], { install: true, tag: 'sdk-java' });
+    assert.deepEqual(cells['team-tools'], { install: false, tag: null });
+    // Contains says what a plugin is made of, or that its source is not on disk.
+    const contains = await s.ev(D => {
+      const i = [...D.querySelectorAll('.main-body .at-row.at-head > *')].findIndex(h => h.textContent.trim() === 'Contains');
+      return i < 0 ? null : Object.fromEntries([...D.querySelectorAll('.main-body .at-row:not(.at-head)')].map(r => [r.querySelector('.at-label').textContent, r.children[i]?.textContent.trim()]));
+    });
+    assert.ok(contains, 'a Contains column');
+    assert.equal(contains['java-kit'], 'not downloaded');
+    assert.match(await s.ev(D => D.querySelector('.main-head .path').textContent), /^5 plugins · 3 installed/);
+  });
+});
+
+test('the marketplace controls are labelled, keyboard operable and readable in light and dark', T, async () => {
+  await openAcme();
+  const a = await s.ev(D => ({
+    search: D.querySelector('.market-filter input.market-search')?.getAttribute('aria-label'),
+    toggle: D.querySelector('.market-filter .sf-only')?.textContent.trim(),
+    remove: !!D.querySelector('.main-head [aria-label="Remove marketplace..."]'),
+  }));
+  assert.deepEqual(a, { search: 'Search plugins by name or description', toggle: 'Installed only', remove: true });
+  // The source line is a link that can take focus.
+  assert.equal(await s.ev(D => D.querySelector('.main-body a.market-source-link')?.textContent.trim()), 'github · acme/market');
+  // The toggle answers the keyboard: Space flips it.
+  await s.ev(D => (D.querySelector('.market-filter .sf-only input').focus(), true));
+  const space = async () => {
+    for (const type of ['rawKeyDown', 'keyUp']) await s.page.send('Input.dispatchKeyEvent', { type, key: ' ', code: 'Space', windowsVirtualKeyCode: 32, nativeVirtualKeyCode: 32 });
+    await sleep(400);
+  };
+  await space();
+  assert.equal(await s.waitFor(D => D.querySelector('.market-filter .sf-only input').checked), true);
+  await space();
+  await s.waitFor(D => D.querySelector('.market-filter .sf-only input').checked === false);
+  assert.deepEqual(await s.ev(unfocusable).then(l => l.filter(x => x.where !== 'sidebar')), []);
+  for (const mode of ['light', 'dark']) {
+    await s.theme(mode);
+    await sleep(400);
+    const low = await s.ev(contrast);
+    assert.deepEqual(low.filter(x => /market|Installed only|Install/.test(JSON.stringify(x))), [], `${mode}: ${JSON.stringify(low.slice(0, 3))}`);
+  }
+  await s.theme('dark');
 });
 
 test('a marketplace heading on the Plugins page opens that marketplace, and its Back returns to the Plugins page', T, async () => {
@@ -2350,4 +2612,209 @@ test('a nav row pressed right after the panel comes back into view shows its det
   } finally {
     for (const file of made) fs.rmSync(file, { force: true });
   }
+});
+
+// The owner, 2026-12-01, translated: "open the webview and put it first on the left, so it feels like an activity bar".
+// The panel opens as the first tab of the first group, not pinned; the activity bar icon also closes the side bar, and closing the
+// panel puts back the side bar view from before the click.
+const layout = {
+  tabs: () =>
+    s.pageEv(() => {
+      const group = document.querySelector('.part.editor .editor-group-container');
+      return [...(group?.querySelectorAll('.tabs-container .tab') || [])].map(t => ({ name: t.getAttribute('aria-label') || t.textContent.trim(), pinned: t.classList.contains('sticky') }));
+    }),
+  sideBar: () =>
+    s.pageEv(() => {
+      const bar = document.querySelector('.part.sidebar');
+      if (!bar || !bar.getClientRects().length || bar.offsetWidth === 0) return 'hidden';
+      return (bar.querySelector('.composite.title .title-label')?.textContent || '').trim().toLowerCase();
+    }),
+  pressAt: async at => {
+    for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await s.page.send('Input.dispatchMouseEvent', { type, ...at, button: 'left', clickCount: 1 });
+  },
+  clickIcon: async () => {
+    const at = await s.pageEv(() => {
+      const a = [...document.querySelectorAll('.activitybar .action-item .action-label')].find(e => (e.getAttribute('aria-label') || '').startsWith('Claude Harness'));
+      const r = a.getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    });
+    await layout.pressAt(at);
+  },
+  // The button at the end of the Harness tab: the pin while it is pinned (pressing it unpins), then the close button.
+  tabButton: () =>
+    s.pageEv(() => {
+      const t = [...document.querySelectorAll('.tabs-container .tab')].find(x => /Claude Harness/.test(x.getAttribute('aria-label') || ''));
+      const b = t && t.querySelector('.tab-actions .action-label');
+      if (!b) return undefined;
+      const r = b.getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    }),
+  unpin: async () => {
+    if (!(await layout.tabs()).find(t => /Claude Harness/.test(t.name))?.pinned) return;
+    await layout.pressAt(await layout.tabButton());
+    await layout.until(async () => !(await layout.tabs()).find(t => /Claude Harness/.test(t.name))?.pinned, 'the panel tab was unpinned');
+  },
+  closePanel: async () => {
+    if (!(await layout.tabs()).some(t => /Claude Harness/.test(t.name))) return;
+    await layout.unpin();
+    await layout.pressAt(await layout.tabButton());
+    for (let i = 0; i < 20 && (await layout.tabs()).some(t => /Claude Harness/.test(t.name)); i++) await sleep(250);
+  },
+  // The first file tab of the first group, to make a file the active tab with a click.
+  fileTab: () =>
+    s.pageEv(() => {
+      const t = [...document.querySelectorAll('.part.editor .editor-group-container .tabs-container .tab')].find(x => !/Claude Harness/.test(x.getAttribute('aria-label') || ''));
+      const r = t.getBoundingClientRect();
+      return { x: r.left + 30, y: r.top + r.height / 2 };
+    }),
+  openFile: async file => {
+    await s.chord('p', { ctrl: true });
+    await s.page.send('Input.insertText', { text: file });
+    await sleep(1200);
+    for (const type of ['rawKeyDown', 'keyUp']) await s.page.send('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 });
+    await sleep(800);
+    // Quick Open opens a preview, which the next file would replace.
+    await layout.palette('View: Keep Editor');
+  },
+  // Ctrl+Shift+P, not F1: the webview hands the chord on to the workbench when it has the focus.
+  palette: async text => {
+    await s.chord('p', { ctrl: true, shift: true });
+    await sleep(400);
+    await s.page.send('Input.insertText', { text });
+    await sleep(700);
+    await s.chord('Enter');
+  },
+  // VS Code writes the side bar state to its database a moment after a change, and the extension reads it from there.
+  settle: () => sleep(2500),
+  until: async (check, what) => {
+    for (let i = 0; i < 40; i++) {
+      if (await check()) return;
+      await sleep(250);
+    }
+    assert.fail(what);
+  },
+};
+// First and not pinned: a pinned tab has to be unpinned before its close button closes it.
+const harnessFirst = async () => {
+  const tabs = await layout.tabs();
+  return /Claude Harness/.test(tabs[0]?.name || '') && !tabs[0].pinned;
+};
+const showExplorer = async () => {
+  await layout.palette('View: Show Explorer');
+  await layout.until(async () => (await layout.sideBar()) === 'explorer', 'the Explorer opened');
+  await layout.settle();
+};
+
+test('the panel opens as the first tab, not pinned, from a command, and keeps the Explorer', T, async () => {
+  const repo = path.join(s.root, 'repos', 'shop-api');
+  await layout.closePanel();
+  await showExplorer();
+  await layout.openFile(path.join(repo, 'CLAUDE.md'));
+  await layout.openFile(path.join(repo, '.mcp.json'));
+  // Earlier tests leave dirty untitled editors open, which Close All would stop on; only the files opened here count.
+  const files = (await layout.tabs()).filter(t => !/^Untitled/.test(t.name));
+  assert.equal(files.length, 2, `two files open: ${JSON.stringify(files)}`);
+  await s.chord('a', { ctrl: true, alt: true });
+  await layout.until(harnessFirst, `the panel tab is first, not pinned: ${JSON.stringify(await layout.tabs())}`);
+  assert.equal(await layout.sideBar(), 'explorer', 'a command leaves the Explorer in the side bar');
+  // Closing a panel a command opened leaves the side bar as it is.
+  await layout.closePanel();
+  await sleep(800);
+  assert.equal(await layout.sideBar(), 'explorer', 'closing it leaves the side bar as it is');
+});
+
+test('the activity bar icon closes the side bar, puts the panel first again after it moved, and closing it brings the Explorer back', T, async () => {
+  await showExplorer();
+  await layout.clickIcon();
+  await layout.until(harnessFirst, `the panel tab is first, not pinned: ${JSON.stringify(await layout.tabs())}`);
+  await layout.until(async () => (await layout.sideBar()) === 'hidden', 'the side bar closed');
+  // Moved to the end by hand: unpinned and pushed past the files.
+  // As many moves as it takes: earlier tests may leave untitled editors in the group.
+  for (let i = 0; i < 12 && !/Claude Harness/.test((await layout.tabs()).at(-1)?.name || ''); i++) {
+    for (const type of ['rawKeyDown', 'keyUp']) await s.page.send('Input.dispatchKeyEvent', { type, modifiers: 2 | 8, key: 'PageDown', code: 'PageDown', windowsVirtualKeyCode: 34, nativeVirtualKeyCode: 34 });
+    await sleep(300);
+  }
+  await layout.until(async () => /Claude Harness/.test((await layout.tabs()).at(-1)?.name || ''), `the panel tab moved to the end: ${JSON.stringify(await layout.tabs())}`);
+  // A file in front, so the click brings the panel forward instead of closing it.
+  await layout.pressAt(await layout.fileTab());
+  await sleep(500);
+  await layout.clickIcon();
+  await layout.until(harnessFirst, `the panel tab is back first: ${JSON.stringify(await layout.tabs())}`);
+  assert.equal(await layout.sideBar(), 'hidden', 'the side bar is still closed');
+  await layout.closePanel();
+  await layout.until(async () => (await layout.sideBar()) === 'explorer', 'closing the panel brought the Explorer back');
+});
+
+// Runs after the test above, which leaves two files open.
+test('the activity bar icon closes the panel when it is the active tab, and brings it forward when a file is', T, async () => {
+  await layout.closePanel();
+  await showExplorer();
+  await layout.clickIcon();
+  await layout.until(harnessFirst, 'the click opened the panel first');
+  await layout.until(async () => (await layout.sideBar()) === 'hidden', 'the side bar closed');
+  // A file in front: the click brings the panel back, first and active, and keeps the side bar closed.
+  await layout.pressAt(await layout.fileTab());
+  await layout.until(async () => !(await s.pageEv(() => /Claude Harness/.test(document.querySelector('.part.editor .tab.active')?.getAttribute('aria-label') || ''))), 'the file is the active tab');
+  await layout.clickIcon();
+  await layout.until(async () => (await harnessFirst()) && (await s.pageEv(() => /Claude Harness/.test(document.querySelector('.part.editor .tab.active')?.getAttribute('aria-label') || ''))), `the panel is first and active: ${JSON.stringify(await layout.tabs())}`);
+  await layout.until(async () => (await layout.sideBar()) === 'hidden', 'the side bar is still closed');
+  // The panel in front: the click closes it, and the Explorer comes back. A click right as the side bar closes is lost by
+  // VS Code, so the test waits as a hand would.
+  await sleep(1000);
+  await layout.clickIcon();
+  await layout.until(async () => !(await layout.tabs()).some(t => /Claude Harness/.test(t.name)), `the click closed the panel: ${await layout.sideBar()} ${JSON.stringify(await layout.tabs())}`);
+  await layout.until(async () => (await layout.sideBar()) === 'explorer', 'the Explorer is shown');
+});
+
+// VS Code saves whether the side bar is hidden only when the window closes, so the extension cannot tell a hidden side bar
+// from the Explorer at the moment of the click: closing the panel shows the Explorer.
+test('with the side bar hidden, the activity bar icon keeps it closed, and closing the panel shows the Explorer', T, async () => {
+  await layout.closePanel();
+  if ((await layout.sideBar()) !== 'hidden') await s.chord('b', { ctrl: true });
+  await layout.until(async () => (await layout.sideBar()) === 'hidden', 'the side bar is hidden');
+  await layout.clickIcon();
+  await layout.until(harnessFirst, 'the panel tab is first, not pinned');
+  await layout.until(async () => (await layout.sideBar()) === 'hidden', 'the side bar is closed after the click');
+  await layout.closePanel();
+  await layout.until(async () => (await layout.sideBar()) === 'explorer', 'closing the panel shows the Explorer');
+  // Left as the other tests expect: the panel open, the files closed.
+  await layout.palette('View: Close All Editors');
+  await s.openPanel();
+  await s.waitFor(D => D.querySelector('.overview-tabs'));
+});
+
+// The owner, 2026-12-03, translated: "the same behaviour as the activity bar: if it is open a click closes it and vice versa,
+// for the Claude Harness icon of the status bar too". Unlike the activity bar icon, it leaves the side bar alone.
+test('the Claude Harness status bar item closes the active panel, opens a closed one first, and brings it forward', T, async () => {
+  const clickItem = async () =>
+    layout.pressAt(
+      await s.pageEv(() => {
+        const r = [...document.querySelectorAll('.statusbar-item')].find(e => /Claude Harness/.test(e.textContent)).getBoundingClientRect();
+        return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+      })
+    );
+  const activeIsPanel = () => s.pageEv(() => /Claude Harness/.test(document.querySelector('.part.editor .tab.active')?.getAttribute('aria-label') || ''));
+  const repo = path.join(s.root, 'repos', 'shop-api');
+  await layout.closePanel();
+  await showExplorer();
+  await clickItem();
+  await layout.until(async () => (await harnessFirst()) && (await activeIsPanel()), `the click opened the panel first and active: ${JSON.stringify(await layout.tabs())}`);
+  assert.equal(await layout.sideBar(), 'explorer', 'the Explorer is still shown');
+  // A file in front: the click brings the panel forward on the page it showed.
+  await s.waitFor(D => D.querySelector('.overview-tabs'));
+  await s.mouse('.sidebar button', 'Usage history');
+  await s.waitFor(D => D.querySelector('.main-head h1')?.textContent === 'Usage history');
+  await layout.openFile(path.join(repo, 'CLAUDE.md'));
+  await layout.until(async () => !(await activeIsPanel()), 'the file is the active tab');
+  await clickItem();
+  await layout.until(activeIsPanel, 'the click brought the panel forward');
+  await s.waitFor(D => D.querySelector('.main-head h1')?.textContent === 'Usage history');
+  // The panel in front: the click closes it.
+  await clickItem();
+  await layout.until(async () => !(await layout.tabs()).some(t => /Claude Harness/.test(t.name)), 'the click closed the panel');
+  assert.equal(await layout.sideBar(), 'explorer', 'the Explorer is still shown');
+  await layout.palette('View: Close All Editors');
+  await s.openPanel();
+  await s.mouse('.sidebar button', 'Overview');
+  await s.waitFor(D => D.querySelector('.overview-tabs'));
 });

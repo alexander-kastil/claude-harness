@@ -2,8 +2,9 @@
 // The overview page.
 import { repoContext } from './context';
 import { bylineNodes } from './byline';
-import { kindLabel, labelOf, matches, persist, select, showRepo, state, total, vscode } from './core';
-import { el, fmtAgo, fmtDate, fmtDur, highlight, icon, logo, plural, pressable, stateTag, tag } from './dom';
+import { kindLabel, labelOf, matches, persist, select, showPage, showRepo, state, total, vscode } from './core';
+import { inNavOrder } from './sidebar';
+import { cmdBar, cmdBox, el, fmtAgo, fmtDate, fmtDur, highlight, icon, logo, plural, pressable, stateTag, tag } from './dom';
 import { hideHover } from './hover';
 import { huntButton } from './hunt';
 import { securityButton } from './security';
@@ -13,6 +14,7 @@ import { fmtUsd } from './session-page';
 import { filterSessions, sessionIcon, showSession } from './sessions';
 import { gridTable } from './tables';
 import { askWeekly, repoWeek } from './week';
+import { refreshLimitsCmd, renderUsageLimits } from './usage-limits';
 // remote
 import { remoteTag } from './remote';
 
@@ -122,7 +124,8 @@ function reposBlock(repos) {
 export function renderOverview() {
   const [global, ...others] = state.views;
   const repos = others.filter(v => v.id !== 'cowork');
-  const categories = global ? global.categories : [];
+  // The tiles read in the nav's order, so the overview and the nav list the global sections alike.
+  const categories = global ? inNavOrder(global).categories : [];
   const all = state.views.flatMap(v => v.categories.flatMap(c => c.items.map(a => Object.assign({ icon: c.icon, scopeLabel: v.label }, a))));
   const recent = all
     .filter(a => ['memory', 'rule', 'agent', 'skill', 'command', 'outputStyle', 'workflow'].includes(a.kind))
@@ -265,6 +268,64 @@ export function renderOverview() {
   };
   state.overviewRefresh = draw;
   draw();
+  // usage limits: the account's state right now, beside the harness summary; redrawn in place with its Refresh command.
+  // Marketplaces close the tiles as they close the nav's global sections. They are not assets, so the header count leaves them out.
+  // The list is read once for the nav and the tile; the tile counts "..." until it arrives and is then replaced in place.
+  if (state.markets === undefined) {
+    state.markets = null;
+    vscode.postMessage({ type: 'marketplaces' });
+  }
+  const drawMarketsTile = () => {
+    const n = Array.isArray(state.markets) ? state.markets.length : undefined;
+    return el(
+      'div',
+      Object.assign({ className: `tile${n === 0 ? ' zero' : ''}`, 'data-tile': 'markets' }, pressable(() => showPage('marketplaces'))),
+      el('span', { className: 'n' }, n === undefined ? '...' : n),
+      el('span', { className: 'l' }, icon('package'), 'Marketplaces')
+    );
+  };
+  // Repositories close the tiles as they close the nav's regions. The tile opens the Repositories tab of the lists below.
+  const reposTile = repos.length
+    ? el(
+        'div',
+        Object.assign(
+          { className: 'tile', 'data-tile': 'repos' },
+          pressable(() => {
+            // An active search hides every list: the tile clears it, so the Repositories list shows.
+            if (state.overviewFilter) {
+              state.overviewFilter = '';
+              search.querySelector('input').value = '';
+              showResults();
+            }
+            state.overviewTab = 'repos';
+            persist();
+            showTab();
+            reposBox.scrollIntoView({ block: 'nearest' });
+          })
+        ),
+        el('span', { className: 'n' }, repos.length),
+        el('span', { className: 'l' }, icon('repo'), 'Repositories')
+      )
+    : null;
+  let marketsTile = drawMarketsTile();
+  state.overviewMarketsRefresh = () => {
+    const next = drawMarketsTile();
+    marketsTile.replaceWith(next);
+    marketsTile = next;
+  };
+  // First on the page, above the tiles: what changes by the minute. An API key with no cap has only a note, which goes below them.
+  const limitsBox = el('div', {});
+  const limitsNoteBox = el('div', {});
+  const limitsBar = el('div', {});
+  const drawLimits = () => {
+    const l = state.usageLimits;
+    const noteOnly = !!l && !l.error && l.auth === 'apiKey' && !l.windows.length;
+    (noteOnly ? limitsNoteBox : limitsBox).replaceChildren(renderUsageLimits());
+    (noteOnly ? limitsBox : limitsNoteBox).replaceChildren();
+    limitsBar.replaceChildren(cmdBar(cmdBox('Usage limits', '', refreshLimitsCmd(drawLimits))));
+  };
+  state.usageLimitsRefresh = drawLimits;
+  drawLimits();
   showTab(false);
   const search = el(
     'div',
@@ -289,14 +350,16 @@ export function renderOverview() {
       'header',
       { className: 'main-head' },
       el('span', { className: 'big' }, logo('logo-lg')),
-      el('div', { className: 'title' }, el('h1', {}, 'Claude Harness'), el('div', { className: 'path meta' }, `${global ? total(global) : 0} global assets · ${plural(repos.length, 'repository')}`))
+      el('div', { className: 'title' }, el('h1', {}, 'Claude Harness'), el('div', { className: 'path meta' }, `${global ? total(global) : 0} global assets · ${plural(repos.length, 'repository')}`)),
+      limitsBar
     ),
     (body = el(
       'div',
       { className: 'main-body' },
+      limitsBox,
       el(
         'div',
-        { className: 'overview compact' },
+        { className: 'overview compact harness-tiles' },
         categories.map(c =>
           el(
             'div',
@@ -304,8 +367,11 @@ export function renderOverview() {
             el('span', { className: 'n' }, c.items.length),
             el('span', { className: 'l' }, icon(c.icon), c.label)
           )
-        )
+        ),
+        marketsTile,
+        ...(reposTile ? [reposTile] : [])
       ),
+      limitsNoteBox,
       tabsBox,
       search,
       results,

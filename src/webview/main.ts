@@ -11,6 +11,8 @@ import { onHuntMessage, renderHunt } from './hunt';
 import { onBrowserHuntMessage, renderBrowserHunt } from './browser-hunt';
 import { onHandoverMessage, renderHandover } from './handover';
 import { onChatMessage, renderCoworkArtifacts, renderCoworkChat, renderCoworkChats } from './cowork-chats';
+import { askEnvVars, onEnvVarsMessage, renderEnvVars } from './env-vars';
+import { onClaudeStatusMessage, renderClaudeStatus } from './claude-status';
 import { onPermissionsMessage, renderPermissions } from './permissions';
 import { renderInit, renderMarket, renderMarkets, renderRepoOverview } from './pages';
 import { renderRepo } from './repo-page';
@@ -51,6 +53,12 @@ export function renderMain() {
         ? renderBrowserHunt()
       : state.page === 'permissions'
         ? renderPermissions()
+      // env vars
+      : state.page === 'env-vars'
+        ? renderEnvVars()
+      // claude status
+      : state.page === 'claude-status'
+        ? renderClaudeStatus()
       // usage-history
       : state.page === 'usage-history'
         ? renderUsageHistoryPage()
@@ -163,9 +171,13 @@ onMessage(m => {
     const before = state.checks;
     state.checks = m.checks || {};
     state.standard = m.standard;
+    // claude status: the nav badge reads the last check
+    state.claudeStatus = m.claudeStatus ?? state.claudeStatus;
     if (m.lists) state.lists = m.lists;
     state.coworkShow = m.coworkShow !== false;
     repaintForChecks(before, true);
+    // env vars: settings.json changed elsewhere, so the open page reads it again.
+    if (state.page === 'env-vars' && !state.detail) askEnvVars();
   } else if (m.type === 'checks') {
     // A check started or finished; the views are unchanged, and checks that read the same repaint nothing.
     if (JSON.stringify(m.checks || {}) === JSON.stringify(state.checks)) return;
@@ -190,10 +202,17 @@ onMessage(m => {
     if (current) keepScroll(() => current.replaceWith(renderSidebar()));
     if ((state.page === 'marketplaces' || state.page === 'market') && !state.detail) renderMain();
     else if (state.page === 'kind' && !state.detail && state.kindPage && state.kindPage.refresh) state.kindPage.refresh();
+    // The overview's Marketplaces tile, in place, so the limits block and the lists keep their state.
+    else if (!state.detail && !state.repo && !state.page) state.overviewMarketsRefresh?.();
   } else if (m.type === 'worktrees') {
     // worktrees
     state.worktrees = { ...state.worktrees, [m.scope]: m };
     if (state.repo === m.scope && state.repoTab === 'worktrees' && !state.detail) keepMainScroll(renderMain);
+  } else if (m.type === 'claudeStatus') {
+    onClaudeStatusMessage(m);
+  } else if (m.type === 'envVarsData' || m.type === 'envVarsRevealed') {
+    // env vars
+    onEnvVarsMessage(m);
   } else if (m.type === 'permissionsData' || m.type === 'permissionsPrompted') {
     // permissions
     onPermissionsMessage(m, () => {
@@ -243,6 +262,16 @@ onMessage(m => {
   } else if (m.type === 'usageHistory') {
     state.usageHistoryData = m.data;
     if (!state.detail && (state.page === 'usage-history' || (state.repo && state.repoTab === 'history'))) renderMain();
+  } else if (m.type === 'usageLimits') {
+    state.usageLimits = m.limits;
+    state.usageThresholds = m.thresholds;
+    state.usageLimitsLoading = false;
+    // Only the overview shows the limits; it redraws the block in place, so the search keeps its focus.
+    if (!state.detail && !state.repo && !state.page) state.usageLimitsRefresh?.();
+  } else if (m.type === 'usageToggle') {
+    // The status bar Usage item: on the overview it closes the panel, elsewhere it shows the overview and its limits.
+    if (!m.reveal && !state.detail && !state.repo && !state.page) vscode.postMessage({ type: 'command', command: 'closePanel' });
+    else showRepo(undefined);
   } else if (m.type === 'weekly') {
     state.weekly = m.list || [];
     if (!state.detail && state.repo && state.repoTab === 'models') renderMain();
@@ -392,7 +421,8 @@ onMessage(m => {
     if (m.external && isDirty()) return;
     // A refresh's copy of the element that was open when it began never replaces the one a click has opened since.
     if (m.external && state.detail && m.detail && m.detail.asset.id !== state.detail.asset.id) return;
-    if (m.external && m.detail && state.detail && snapshot(m.detail) === snapshot(state.detail) && m.detail.asset.enabled === state.detail.asset.enabled) return;
+    // The settings form changes without the file: a schema update or a refused write still redraws the page.
+    if (m.external && m.detail && state.detail && snapshot(m.detail) === snapshot(state.detail) && m.detail.asset.enabled === state.detail.asset.enabled && JSON.stringify(m.detail.form) === JSON.stringify(state.detail.form)) return;
     const before = state.detail && state.detail.asset.id;
     state.detail = m.detail;
     // A save, or another element than the one on screen, lands in View.

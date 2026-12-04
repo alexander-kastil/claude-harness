@@ -2,7 +2,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { applyEdits, modify, parse as parseJsonc } from 'jsonc-parser';
-import { Asset, ScopeView, claudeMdText } from './harness';
+import { Asset, ScopeView, claudeMdText, installsFor, otherProjects } from './harness';
 import { CheckResult, run } from './standard';
 
 const readJson = (file: string): Record<string, unknown> => {
@@ -123,6 +123,63 @@ export interface MarketPlugin {
   description?: string;
   /** The plugin's folder inside the marketplace. */
   dir?: string;
+  /** The project paths of installs that do not count here (another repo's project or local install). */
+  elsewhere?: string[];
+  /** What the plugin is made of, read from its folder; absent when no copy of it is on disk (a git or npm source not installed). */
+  contains?: PluginParts;
+}
+
+/** The components of a plugin folder, by name. */
+export interface PluginParts {
+  skills: string[];
+  agents: string[];
+  commands: string[];
+  mcp: string[];
+  hooks: boolean;
+  lsp: string[];
+  outputStyles: string[];
+}
+
+const listDir = (dir: string): fs.Dirent[] => {
+  try {
+    return fs.readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+};
+
+/** Reads the components of a plugin folder: skills/<name>/SKILL.md, agents/*.md, commands/**\/*.md (named a:b), .mcp.json or the manifest's servers, and hooks. */
+export function pluginParts(dir: string): PluginParts | undefined {
+  if (!dir || !fs.existsSync(dir)) return undefined;
+  const manifest = readJson(path.join(dir, '.claude-plugin', 'plugin.json'));
+  const skills = listDir(path.join(dir, 'skills'))
+    .filter(e => e.isDirectory() && fs.existsSync(path.join(dir, 'skills', e.name, 'SKILL.md')))
+    .map(e => e.name);
+  const agents = listDir(path.join(dir, 'agents'))
+    .filter(e => e.isFile() && e.name.endsWith('.md'))
+    .map(e => e.name.slice(0, -3));
+  const commands: string[] = [];
+  const walk = (sub: string, prefix: string) => {
+    for (const e of listDir(sub)) {
+      if (e.isDirectory()) walk(path.join(sub, e.name), `${prefix}${e.name}:`);
+      else if (e.isFile() && e.name.endsWith('.md')) commands.push(`${prefix}${e.name.slice(0, -3)}`);
+    }
+  };
+  walk(path.join(dir, 'commands'), '');
+  const mcpFile = readJson(path.join(dir, '.mcp.json'));
+  const servers = (mcpFile.mcpServers ?? mcpFile) as Record<string, unknown>;
+  const inManifest = manifest.mcpServers && typeof manifest.mcpServers === 'object' ? Object.keys(manifest.mcpServers) : [];
+  const mcp = [...new Set([...Object.keys(servers), ...inManifest])];
+  const hooks = fs.existsSync(path.join(dir, 'hooks', 'hooks.json')) || !!manifest.hooks;
+  const byName = (list: string[]) => list.sort((a, b) => a.localeCompare(b));
+  // LSP servers: .lsp.json or the manifest's lspServers (an object, or a path to a JSON file).
+  const lspDeclared = manifest.lspServers;
+  const lspFile = readJson(path.join(dir, typeof lspDeclared === 'string' ? lspDeclared : '.lsp.json'));
+  const lsp = [...new Set([...Object.keys((lspFile.lspServers ?? lspFile) as Record<string, unknown>), ...(lspDeclared && typeof lspDeclared === 'object' ? Object.keys(lspDeclared) : [])])];
+  const outputStyles = listDir(path.join(dir, 'output-styles'))
+    .filter(e => e.isFile() && e.name.endsWith('.md'))
+    .map(e => e.name.slice(0, -3));
+  return { skills: byName(skills), agents: byName(agents), commands: byName(commands), mcp: byName(mcp), hooks, lsp: byName(lsp), outputStyles: byName(outputStyles) };
 }
 
 export interface MarketHealth {
@@ -145,7 +202,8 @@ export function compareVersions(a: string, b: string): number {
   return 0;
 }
 
-export function marketplaceHealth(root: string): MarketHealth[] {
+/** `repo`: the open repo, whose project and local installs count as installed; without it only user installs count. */
+export function marketplaceHealth(root: string, repo?: string): MarketHealth[] {
   type Market = { source?: { source?: string; repo?: string; path?: string; url?: string }; installLocation?: string };
   const markets = readJson(path.join(root, 'plugins', 'known_marketplaces.json')) as Record<string, Market>;
   const installed = (readJson(path.join(root, 'plugins', 'installed_plugins.json')).plugins ?? {}) as Record<string, Array<{ scope?: string; version?: string }>>;
@@ -164,8 +222,12 @@ export function marketplaceHealth(root: string): MarketHealth[] {
           const dir = entry && typeof entry.source === 'string' ? path.resolve(location, entry.source) : path.join(location, plugin);
           const manifest = readJson(path.join(dir, '.claude-plugin', 'plugin.json'));
           const sourceVersion = entry?.version ?? (manifest.version as string | undefined);
-          const list = installed[key] ?? [];
-          const installedVersion = (list.find(e => e.scope === 'user') ?? list[0])?.version;
+          const here = installsFor(root, key, repo);
+          const installedVersion = (here.find(e => (e.scope ?? 'user') === 'user') ?? here[0])?.version;
+          const elsewhere = otherProjects(root, key, repo);
+          // The marketplace's copy first; a plugin from a git or npm source is on disk only once installed.
+          const installPath = here.find(e => e.installPath && fs.existsSync(e.installPath))?.installPath;
+          const contains = pluginParts(dir) ?? (installPath ? pluginParts(installPath) : undefined);
           return {
             name: plugin,
             key,
@@ -175,6 +237,8 @@ export function marketplaceHealth(root: string): MarketHealth[] {
             enabled: enabled[key] === true,
             description: entry?.description ?? (manifest.description as string | undefined),
             dir,
+            ...(elsewhere.length ? { elsewhere } : {}),
+            ...(contains ? { contains } : {}),
           };
         })
         .sort((a, b) => Number(b.ahead) - Number(a.ahead) || a.name.localeCompare(b.name));
@@ -223,4 +287,41 @@ export function renameCatalog(location: string, to: string): FileEdit | undefine
 export function renameCommands(market: MarketHealth, to: string): string[] {
   const installed = market.plugins.filter(p => p.installed).map(p => p.name);
   return [`claude plugin marketplace remove ${market.name}`, `claude plugin marketplace add "${market.location}"`, ...installed.map(p => `claude plugin install ${p}@${to} --scope user`)];
+}
+
+/** Where a marketplace's source opens: a web page for GitHub, git and URL sources, a folder for a directory or file source. */
+export function marketSourceTarget(m: Pick<MarketHealth, 'kind' | 'source' | 'location'>): { url: string } | { folder: string } | undefined {
+  const s = String(m.source || '').trim();
+  if (m.kind === 'github' && /^[\w.-]+\/[\w.-]+$/.test(s)) return { url: `https://github.com/${s}` };
+  if (m.kind === 'git' || m.kind === 'url') {
+    const ssh = /^git@([^:]+):(.+?)(\.git)?$/.exec(s);
+    if (ssh) return { url: `https://${ssh[1]}/${ssh[2]}` };
+    if (/^https?:\/\//.test(s)) return { url: s.replace(/\.git$/, '') };
+    return undefined;
+  }
+  if (m.kind === 'directory' || m.kind === 'file') return { folder: m.kind === 'file' ? path.dirname(s || m.location) : s || m.location };
+  return undefined;
+}
+
+export type InstallScope = 'user' | 'project' | 'local';
+
+/** The arguments of `claude plugin install|uninstall` for a plugin in a scope. */
+export function pluginCommand(verb: 'install' | 'uninstall', key: string, scope: InstallScope): string {
+  return `plugin ${verb} ${key} --scope ${scope}`;
+}
+
+/** The scope an uninstall acts on: the install's own record, `project` when a repo install has none recorded. */
+export function uninstallScope(installs: { scope?: string }[], inRepo: boolean): InstallScope {
+  if (!inRepo) return 'user';
+  const s = installs.map(e => e.scope).find(x => x === 'local' || x === 'project');
+  return (s as InstallScope | undefined) ?? 'project';
+}
+
+export type MarketSourceKind = 'github' | 'git' | 'folder';
+
+/** The `claude plugin marketplace add` arguments, or undefined when nothing was given. A folder is quoted. */
+export function marketplaceAddCommand(kind: MarketSourceKind, value: string | undefined): string | undefined {
+  const v = value?.trim();
+  if (!v) return undefined;
+  return `plugin marketplace add ${kind === 'folder' ? `"${v}"` : v}`;
 }

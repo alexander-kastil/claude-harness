@@ -372,7 +372,9 @@ function commandBar(d, dirty) {
       'Page',
       '',
       back,
-      editable() ? [cmd('eye', 'View', 'View\nThe element as a page.', () => (isDirty() ? (hideHover(), vscode.postMessage({ type: 'select', id: a.id, pending: pending(), view: true })) : setMode('view')), { on: state.detailMode === 'view' }), inCard ? null : cmd('edit', 'Edit', 'Edit\nThe element as a form.', () => setMode('edit'), { on: state.detailMode === 'edit' })] : null
+      editable() ? [cmd('eye', 'View', 'View\nThe element as a page.', () => (isDirty() ? (hideHover(), vscode.postMessage({ type: 'select', id: a.id, pending: pending(), view: true })) : setMode('view')), { on: state.detailMode === 'view' }), inCard ? null : cmd('edit', 'Edit', 'Edit\nThe element as a form.', () => setMode('edit'), { on: state.detailMode === 'edit' })] : null,
+      // settings form: the global settings.json links to the official settings documentation.
+      d.form ? cmd('book', 'Documentation', 'Documentation\nOpens the settings page of the official Claude Code documentation.', () => vscode.postMessage({ type: 'command', command: 'openDocs', target: 'settings' })) : null
     ),
     aiGroup(
       '',

@@ -16,6 +16,10 @@
   --hx-muted: var(--vscode-descriptionForeground);
   --hx-focus: var(--vscode-focusBorder);
   --hx-dot: var(--vscode-charts-green);
+  /* Usage levels, the same three the status bar item shows. */
+  --hx-level-ok: var(--vscode-charts-green);
+  --hx-level-near: var(--vscode-charts-yellow);
+  --hx-level-over: var(--vscode-charts-red);
   --hx-h: 26px;
   /* One rhythm for the cards of a page and the rows inside them. */
   --hx-card-pad: 12px 14px;
@@ -849,6 +853,11 @@ pre.json {
 
 .row.nested {
   padding-left: 40px;
+}
+
+/* Everything under a region head (Claude Code, Cowork, Repositories) is indented one step, so it reads as a child. */
+[role=tree] [role=treeitem]:not([data-nav^="r|"]) {
+  margin-left: 12px;
 }
 
 /* An entry of the Cowork region that opens claude.ai: glyph, name, the external-link mark at the end. */
@@ -8291,6 +8300,173 @@ button.bh-step-chev:hover {
 }
 /* end permissions */
 
+/* settings form */
+.sf-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-bottom: 12px;
+}
+
+.sf-search,
+.market-search {
+  flex: 1 1 220px;
+  max-width: 360px;
+  margin: 0;
+}
+
+.dv-slash {
+  font-family: var(--vscode-editor-font-family), monospace;
+  margin-right: 4px;
+}
+
+.market-source-link {
+  color: var(--vscode-textLink-foreground);
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.market-source-link:hover {
+  text-decoration: underline;
+}
+
+.market-source-link:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder);
+  outline-offset: 2px;
+}
+
+.part-tag + .part-tag {
+  margin-left: 4px;
+}
+
+.market-filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.market-filter > .group-label {
+  margin: 0 0 0 auto;
+}
+
+.sf-only,
+.sf-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.sf-section {
+  margin: 0 0 16px;
+}
+
+.sf-row {
+  padding: 8px 4px;
+  border-bottom: 1px solid var(--hx-rule);
+}
+
+.sf-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 22px;
+}
+
+.sf-key {
+  font-family: var(--vscode-editor-font-family);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.sf-desc,
+.sf-muted {
+  font-size: 12px;
+  color: var(--hx-muted);
+}
+
+.sf-desc {
+  margin: 2px 0 6px;
+}
+
+.sf-control {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.sf-text {
+  display: flex;
+  flex: 1 1 240px;
+  max-width: 480px;
+}
+
+.sf-text > .permissions-input {
+  width: 100%;
+}
+
+.sf-number {
+  flex: 0 0 120px;
+}
+
+.sf-list {
+  flex: 1 1 100%;
+  max-width: 640px;
+}
+
+.sf-env-name {
+  flex: 0 0 auto;
+  min-width: 140px;
+  font-family: var(--vscode-editor-font-family);
+  font-size: 12.5px;
+}
+
+.sf-json {
+  flex: 1 1 100%;
+  max-height: 240px;
+  margin: 0;
+  overflow: auto;
+}
+
+.sf-group > summary {
+  list-style: none;
+  cursor: pointer;
+}
+
+.sf-group > summary::-webkit-details-marker {
+  display: none;
+}
+
+.sf-group > summary .sf-key::before {
+  content: '\25B8';
+  display: inline-block;
+  width: 14px;
+  color: var(--hx-muted);
+}
+
+.sf-group[open] > summary .sf-key::before {
+  content: '\25BE';
+}
+
+.sf-children {
+  margin-left: 14px;
+  border-left: 1px solid var(--hx-rule);
+  padding-left: 10px;
+}
+
+.sf-error {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--vscode-errorForeground);
+}
+
+.sf-empty {
+  padding: 8px 4px;
+}
+/* end settings form */
+
 /* security */
 .security-filters {
   display: flex;
@@ -8399,6 +8575,135 @@ button.bh-step-chev:hover {
   font-size: 11px;
   color: var(--vscode-descriptionForeground);
 }
+/* usage limits: one row per window, a meter coloured by how close it is to the limit */
+/* One grid for all rows, so every bar starts and ends at the same place. */
+.usage-limit-rows {
+  display: grid;
+  grid-template-columns: max-content minmax(80px, 1fr) max-content max-content;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.usage-limit {
+  display: contents;
+}
+
+.usage-limit-bar {
+  position: relative;
+  height: 8px;
+  border-radius: 4px;
+  background: var(--vscode-panel-border);
+}
+
+.usage-limit-fill {
+  display: block;
+  height: 100%;
+  max-width: 100%;
+  border-radius: 4px;
+  background: var(--hx-level-ok);
+}
+
+.usage-limit-bar.near .usage-limit-fill {
+  background: var(--hx-level-near);
+}
+
+.usage-limit-bar.over .usage-limit-fill {
+  background: var(--hx-level-over);
+}
+
+/* Hairlines at the warning and critical shares. */
+.usage-limit-mark {
+  position: absolute;
+  top: 1px;
+  bottom: 1px;
+  width: 1px;
+  background: var(--hx-muted);
+  opacity: 0.7;
+}
+
+/* How much of the window has elapsed. */
+.usage-limit-tick {
+  position: absolute;
+  top: -3px;
+  bottom: -3px;
+  width: 2px;
+  margin-left: -1px;
+  border-radius: 1px;
+  background: var(--vscode-foreground);
+  box-shadow: 0 0 0 1px var(--vscode-editor-background);
+}
+
+.usage-limit-pct {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.usage-limit-pct.ok .codicon {
+  color: var(--hx-level-ok);
+}
+
+.usage-limit-pct.near .codicon {
+  color: var(--hx-level-near);
+}
+
+.usage-limit-pct.over .codicon {
+  color: var(--hx-level-over);
+}
+
+.usage-limit-meta {
+  font-size: 12px;
+  color: var(--vscode-descriptionForeground);
+}
+
+.usage-limits {
+  margin-bottom: 14px;
+}
+
+/* A window that splits by model: its label is the toggle, and its model rows sit in the same grid, indented, with no bar. */
+.usage-limit-models {
+  display: contents;
+}
+
+.usage-limit-models[hidden] {
+  display: none;
+}
+
+.usage-limit-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin: 0;
+  padding: 0 4px 0 0;
+  border: none;
+  border-radius: 3px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.usage-limit-toggle:hover {
+  background: var(--vscode-toolbar-hoverBackground);
+}
+
+.usage-limit-toggle:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder);
+  outline-offset: 1px;
+}
+
+/* Beside a toggle, a window without one starts its name where the toggle's text starts: the chevron (16px) plus the gap. */
+.usage-limit-rows:has(.usage-limit-toggle) .usage-limit:not(.has-models):not(.usage-limit-model) > .usage-limit-label {
+  padding-left: 18px;
+}
+
+.usage-limit-model .usage-limit-label {
+  padding-left: 22px;
+  color: var(--vscode-descriptionForeground);
+}
 /* end usage-history */
 
 /* teams */
@@ -8465,3 +8770,86 @@ button.bh-step-chev:hover {
   overflow-wrap: anywhere;
 }
 /* end teams */
+
+/* claude status: the Claude CLI page and the nav badge of an available update */
+.claude-status-facts {
+  border-collapse: collapse;
+  margin: 4px 0 12px;
+}
+.claude-status-facts th {
+  text-align: left;
+  font-weight: normal;
+  color: var(--hx-muted);
+  padding: 4px 16px 4px 0;
+  white-space: nowrap;
+}
+.claude-status-facts td {
+  padding: 4px 0;
+}
+.claude-status-facts td > .tag + .tag {
+  margin-left: 4px;
+}
+.claude-status-version {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  margin-right: 6px;
+}
+.claude-status-path {
+  color: var(--hx-muted);
+  font-family: var(--vscode-editor-font-family);
+  font-size: 0.9em;
+}
+.claude-status-line {
+  margin: 4px 0 12px;
+}
+.claude-status-h {
+  font-size: 1.1em;
+  margin: 16px 0 8px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--hx-rule);
+}
+.claude-status-entry {
+  width: 100%;
+  max-width: none;
+  border-bottom: 1px solid var(--hx-rule);
+}
+.claude-status-entry > summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  list-style: none;
+  padding: 6px 0;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.claude-status-entry > summary::-webkit-details-marker {
+  display: none;
+}
+.claude-status-entry > summary > .codicon {
+  transition: transform 0.15s;
+}
+.claude-status-entry[open] > summary > .codicon {
+  transform: rotate(90deg);
+}
+.claude-status-entry > .md {
+  width: 100%;
+  max-width: none;
+  padding: 0 0 10px 22px;
+  box-sizing: border-box;
+}
+.row > .count.claude-update-badge {
+  margin-left: auto;
+  background: var(--hx-on);
+  color: var(--hx-on-ink);
+}
+
+/* The overview's tiles take one grid column each: a tile in an incomplete last row keeps the width of the others. */
+.overview.compact.harness-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+}
+
+.overview.compact.harness-tiles .tile {
+  flex: none;
+}

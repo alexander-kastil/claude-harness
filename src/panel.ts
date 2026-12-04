@@ -3,11 +3,15 @@ import * as os from 'os';
 import { openTerminal, claudeCommand } from './terminals';
 import { coworkShown, listLimits } from './settings';
 import * as vscode from 'vscode';
+import { OPEN_EXTENSION_SETTINGS } from './extension-settings';
 import { parseMarkdown } from './harness';
 import { Asset, COWORK_ID, COWORK_URL_CAPABILITIES, COWORK_URL_CONNECTORS, COWORK_URL_PLUGINS, COWORK_URL_SKILLS, Field, KindInfo, ScopeView, coworkBlock, fromFields, globalScope, isPluginCopy, kindInfo, mcpToken, readMarkdown, readText, toFields, writeMarkdown, writeText } from './harness';
 import { McpInfo, StdioConfig, expand, probeHttp, probeStdio, readResource } from './probe';
 import { analyzeSkill } from './slim';
+import * as fs from 'fs';
 import * as path from 'path';
+import { envWriteProblem, loadEnvCatalog, readEnvVars, revealEnvVar, writeEnvVar } from './env-vars';
+import { buildForm, docsUrl, findRow, loadSchema, validateSettingValue, writeSetting } from './settings-form';
 import { bearerFor, discover, isVarSet, oauthState, setUserVar, signIn as oauthSignIn, signOut as oauthSignOut, varRefs } from './mcp-auth';
 import { sessionToolsOf } from './mcp-session-tools';
 import { scanElicitation } from './mcp-elicitation';
@@ -18,7 +22,7 @@ import type { WorktreesReply, WorktreesRequest } from './worktrees';
 import type { SlimReport } from './shared/slim';
 import type { HuntInfo, HuntProposal } from './shared/hunt';
 import type { BrowserCard, BrowserHuntInfo } from './shared/browser-hunt';
-import type { Answer, Confirm, ConsolidateRoute,Detail, ModActivity, Page, PanelAsk, Pending, Progress, RepoTrace, ShareChoice, ShareOption, Standard, StyleDraft, ToHost, ToWebview, UsageMoreReply, UsageReply, UsageTotal } from './shared/messages';
+import type { Answer, Confirm, ConsolidateRoute,Detail, ModActivity, Page, EnvVarsData, PanelAsk, Pending, Progress, RepoTrace, SettingsForm, ShareChoice, ShareOption, Standard, StyleDraft, ToHost, ToWebview, UsageMoreReply, UsageReply, UsageTotal } from './shared/messages';
 import { pickTools, splitTools } from './tools';
 import { SCHEDULED_TEMPLATES_URL, SCHEDULED_URL, projectUrl, runUrl, taskUrl } from './cowork-scheduled';
 import type { ScheduledList, ScheduledRuns } from './cowork-scheduled';
@@ -27,6 +31,8 @@ import type { RoutinesList, WriteResult } from './routines';
 import type { PermissionsData, PermissionsWrite, PromptedResult } from './permissions';
 import type { SecurityReport } from './security';
 import type { SyncToolsHost } from './sync-tools-host';
+import { CHANGELOG_PAGE_URL, type ClaudeStatus } from './claude-status';
+import { CONSOLE_LIMITS_URL, UNAVAILABLE, type UsageLimits } from './usage-limits';
 import type { CatalogResult } from './skills-catalog';
 import { chatById, insideData, loadChat, loadChats } from './cowork-chats';
 import type { DownloadFile, HandoverCard, HandoverRepo, HandoverSeed, HandoverSource } from './cowork-handover';
@@ -121,6 +127,10 @@ export interface PanelHost {
   // usage-history
   /** Cost per day and project of every account over the last 12 months, at API list prices. */
   usageHistory?(): Promise<unknown>;
+  /** The current usage limits, read through the `claude` CLI and cached for 2 minutes; `force` reads again. */
+  usageLimits?(force?: boolean): Promise<UsageLimits>;
+  /** `quota.warnPercent` and `quota.criticalPercent`, for the Current limits bars. */
+  usageThresholds?(): { warn: number; crit: number };
   /** The Cowork sessions claude.ai lists, read with one GET. */
   coworkSessions?(): Promise<CloudSessions>;
   /** The Handover tool: inbox, sources, Claude's draft and Continue in terminal. */
@@ -155,6 +165,13 @@ export interface PanelHost {
   securityResolve?(id: string, answer: Answer, ask: (c: Confirm) => void): SecurityReport | undefined;
   // syncTools
   syncTools?: SyncToolsHost;
+  // claude status
+  /** The Claude CLI page: the last check, a check (`force` skips the cache), and Update. */
+  claudeStatus?: {
+    cached(): ClaudeStatus | undefined;
+    check(force?: boolean): Promise<ClaudeStatus>;
+    update(): Promise<void>;
+  };
   // skills-catalog
   /** Searches the public skills on skills.sh; called only when a search runs. */
   skillsCatalogSearch?(query: string): Promise<CatalogResult>;
@@ -222,20 +239,92 @@ export class HarnessPanel {
   private static readonly draws = new Map<string, { running: boolean; error?: string }>();
   private selected: string | undefined;
   private page: Page | undefined;
+  /** Run once when the panel closes: puts back the side bar the activity bar click closed. */
+  private closed: (() => void) | undefined;
 
   static show(context: vscode.ExtensionContext, host: PanelHost, id?: string): void {
     if (HarnessPanel.current) {
-      HarnessPanel.current.panel.reveal();
+      HarnessPanel.current.panel.reveal(vscode.ViewColumn.One);
       if (id) HarnessPanel.current.select(id);
+      void HarnessPanel.placeFirst();
       return;
     }
-    const panel = vscode.window.createWebviewPanel('claudeHarness.panel', 'Claude Harness', vscode.ViewColumn.Active, {
+    const panel = vscode.window.createWebviewPanel('claudeHarness.panel', 'Claude Harness', vscode.ViewColumn.One, {
       enableScripts: true,
       retainContextWhenHidden: true,
       localResourceRoots: [vscode.Uri.joinPath(context.extensionUri, 'media'), vscode.Uri.joinPath(context.extensionUri, 'node_modules', '@vscode', 'codicons', 'dist')],
     });
     panel.iconPath = vscode.Uri.joinPath(context.extensionUri, 'media', 'harness-tab.svg');
     HarnessPanel.current = new HarnessPanel(context, panel, host, id);
+    void HarnessPanel.placeFirst();
+  }
+
+  /** Something to run once when the open panel closes; a panel opened later starts with none. */
+  static onClosed(run: () => void): boolean {
+    const panel = HarnessPanel.current;
+    if (!panel || panel.closed) return false;
+    panel.closed = run;
+    return true;
+  }
+
+  /** Whether the open panel already has something to run when it closes. */
+  static hasOnClosed(): boolean {
+    return !!HarnessPanel.current?.closed;
+  }
+
+  /** Whether the panel is open and the tab in front of the active editor group. Not `panel.active`: that is whether the panel
+   *  has the focus, which a click in the activity bar has already taken away. */
+  static isActive(): boolean {
+    if (!HarnessPanel.current) return false;
+    const tab = vscode.window.tabGroups.activeTabGroup.activeTab;
+    return tab?.input instanceof vscode.TabInputWebview && tab.input.viewType.endsWith('claudeHarness.panel');
+  }
+
+  /** The status bar Usage item: opens the panel on the overview, shows the overview when the panel is behind another tab,
+   *  and when it is the active tab lets the webview decide, since only it knows the page: close on the overview, else go there. */
+  static toggleUsage(context: vscode.ExtensionContext, host: PanelHost): void {
+    const current = HarnessPanel.current;
+    if (current && HarnessPanel.isActive()) {
+      current.post({ type: 'usageToggle' });
+      return;
+    }
+    if (current) {
+      HarnessPanel.show(context, host);
+      current.selected = undefined;
+      current.page = undefined;
+      current.post({ type: 'usageToggle', reveal: true });
+      return;
+    }
+    HarnessPanel.show(context, host);
+    // A new webview is not listening yet: it goes to the overview once it says it is ready.
+    if (HarnessPanel.current) HarnessPanel.current.overviewOnReady = true;
+  }
+
+  private overviewOnReady = false;
+
+  /** Closes the open panel; its close callback runs as when the tab is closed by hand. */
+  static close(): void {
+    HarnessPanel.current?.panel.dispose();
+  }
+
+  /** Moves the panel's tab to the first position of its group, so it sits on the left like an activity bar view. It is not
+   *  pinned, so it closes like any tab; new tabs open to the right of the active one, so nothing lands before it.
+   *  The workbench command acts on the active editor, so nothing moves unless that editor is this panel. */
+  private static async placeFirst(): Promise<void> {
+    const ours = () => {
+      const tab = vscode.window.tabGroups.activeTabGroup.activeTab;
+      return tab?.input instanceof vscode.TabInputWebview && tab.input.viewType.endsWith('claudeHarness.panel') ? tab : undefined;
+    };
+    // A panel just created or revealed becomes the active tab a moment later.
+    if (!ours()) {
+      await new Promise<void>(done => {
+        const timer = setTimeout(() => (sub.dispose(), done()), 1000);
+        const sub = vscode.window.tabGroups.onDidChangeTabs(() => ours() && (clearTimeout(timer), sub.dispose(), done()));
+      });
+    }
+    const tab = ours();
+    if (!tab || !HarnessPanel.current) return;
+    await vscode.commands.executeCommand('moveActiveEditor', { to: 'first', by: 'tab' });
   }
 
   static update(): void {
@@ -250,7 +339,10 @@ export class HarnessPanel {
 
   static showPage(context: vscode.ExtensionContext, host: PanelHost, page: Page): void {
     if (!HarnessPanel.current) HarnessPanel.show(context, host);
-    HarnessPanel.current!.panel.reveal();
+    else {
+      HarnessPanel.current.panel.reveal(vscode.ViewColumn.One);
+      void HarnessPanel.placeFirst();
+    }
     HarnessPanel.current!.selected = undefined;
     HarnessPanel.current!.page = page;
     HarnessPanel.current!.post({ type: 'page', ...page });
@@ -310,6 +402,9 @@ export class HarnessPanel {
     panel.webview.html = this.html();
     panel.onDidDispose(() => {
       HarnessPanel.current = undefined;
+      const closed = this.closed;
+      this.closed = undefined;
+      closed?.();
       // A question still open is cancelled, so the command that waits on it cleans up.
       [...this.asks.values()].forEach(answer => answer({ choice: 'cancel' }));
     });
@@ -358,7 +453,7 @@ export class HarnessPanel {
 
   /** A refresh that found nothing new posts nothing: the panel would only rebuild its sidebar from 1.6 MB it already has. A panel that just loaded asks with `force`. */
   private postState(force = false): void {
-    const state: ToWebview = { type: 'state', views: this.host.views(), cowork: this.host.cowork?.(), checks: this.host.checks?.() ?? {}, standard: this.host.standard?.(), lists: listLimits(), coworkShow: coworkShown() };
+    const state: ToWebview = { type: 'state', views: this.host.views(), cowork: this.host.cowork?.(), checks: this.host.checks?.() ?? {}, standard: this.host.standard?.(), claudeStatus: this.host.claudeStatus?.cached(), lists: listLimits(), coworkShow: coworkShown() };
     const key = JSON.stringify(state);
     if (!force && key === this.postedState) return;
     this.postedState = key;
@@ -394,13 +489,108 @@ export class HarnessPanel {
       return { asset, mode: 'markdown', fields: colorBelowTools(toFields(doc.data)), knownFields: info.fields, body: doc.body };
     }
     if (asset.kind === 'workflow' || asset.kind === 'hookScript') return { asset, mode: 'code', fields: [], knownFields: [], body: readText(asset.file) };
-    if (asset.kind === 'settings') return { asset, mode: 'settings', fields: [], knownFields: [], body: readText(asset.file) };
+    if (asset.kind === 'settings') {
+      const body = fs.existsSync(asset.file) ? readText(asset.file) : '';
+      return { asset, mode: 'settings', fields: [], knownFields: [], body, form: this.settingsForm(asset, body) };
+    }
     if (asset.kind === 'plugin') return { asset, mode: 'plugin', fields: [], knownFields: [], body: '' };
     if (asset.kind === 'mcp') {
       void this.probe(asset);
       return { asset, mode: 'mcp', fields: [], knownFields: [], body: asset.file ? this.jsonExcerpt(asset) : '' };
     }
     return { asset, mode: 'json', fields: [], knownFields: [], body: this.jsonExcerpt(asset) };
+  }
+
+  // settings form
+  private settingsWriteError: { key: string; message: string } | undefined;
+
+  /** The settings.json of the global harness folder: the only settings file that gets the form. */
+  private isGlobalSettings(asset: Asset): boolean {
+    return asset.kind === 'settings' && asset.scope === 'global' && path.basename(asset.file ?? '') === 'settings.json';
+  }
+
+  /** The schema and its supplement bundled with the extension; both are refreshed with each release, never at run time. */
+  private schemaFiles(): [schema: string, extra: string] {
+    const at = (name: string) => vscode.Uri.joinPath(this.context.extensionUri, 'assets', 'schema', name).fsPath;
+    return [at('claude-code-settings.json'), at('claude-code-settings.extra.json')];
+  }
+
+  private settingsForm(asset: Asset, body: string): SettingsForm | undefined {
+    if (!this.isGlobalSettings(asset)) return undefined;
+    try {
+      const form = buildForm(loadSchema(...this.schemaFiles()), fs.existsSync(asset.file) ? body : undefined);
+      if (this.settingsWriteError) form.writeError = this.settingsWriteError;
+      return form;
+    } catch (e) {
+      return { rows: [], error: `The settings schema could not be read: ${(e as Error).message}` };
+    }
+  }
+
+  /** One key of the global settings.json from the form, checked against its row first; the page gets the file as it is now. */
+  private settingsWrite(id: string, key: string, value: unknown, remove: boolean): void {
+    const asset = this.host.find(id);
+    if (!asset || !this.isGlobalSettings(asset)) return;
+    const form = this.settingsForm(asset, fs.existsSync(asset.file) ? readText(asset.file) : '');
+    const next = remove ? undefined : value;
+    let problem: string | undefined;
+    if (!form || form.error) problem = form?.error ?? 'The file has no form.';
+    else {
+      const row = findRow(form, key);
+      problem = row ? validateSettingValue(row, next) : `${key} is not in the form.`;
+    }
+    this.settingsWriteError = problem ? { key, message: problem } : undefined;
+    if (!problem) {
+      try {
+        writeSetting(asset.file, key.split('.'), next);
+      } catch (e) {
+        this.settingsWriteError = { key, message: (e as Error).message };
+      }
+    }
+    this.host.refresh();
+    if (this.selected === id) this.post({ type: 'detail', detail: this.detail(id), external: true });
+    this.settingsWriteError = undefined;
+  }
+
+  // env vars
+  private envVarsWriteError: { name: string; message: string } | undefined;
+
+  /** The global settings.json, as the Settings category lists it (it is listed even before it exists). */
+  private globalSettingsFile(): string {
+    const global = this.host.views().find(v => v.id === 'global');
+    const asset = global?.categories.find(c => c.kind === 'settings')?.items.find(a => a.name === 'settings.json');
+    return asset?.file ?? path.join(globalScope().root, 'settings.json');
+  }
+
+  private envCatalog() {
+    return loadEnvCatalog(vscode.Uri.joinPath(this.context.extensionUri, 'assets', 'env-vars', 'catalog.json').fsPath);
+  }
+
+  private envVarsData(): EnvVarsData {
+    const file = this.globalSettingsFile();
+    const text = fs.existsSync(file) ? readText(file) : undefined;
+    try {
+      const data = readEnvVars(this.envCatalog(), file, text, process.env);
+      if (this.envVarsWriteError) data.writeError = this.envVarsWriteError;
+      return data;
+    } catch (e) {
+      return { file, exists: text !== undefined, error: `The environment variables catalog could not be read: ${(e as Error).message}`, rows: [] };
+    }
+  }
+
+  /** One variable of the global env block, checked first; the page gets the file as it is now. */
+  private envVarsWrite(name: string, value: string | undefined): void {
+    const file = this.globalSettingsFile();
+    let problem: string | undefined;
+    try {
+      problem = envWriteProblem(this.envCatalog(), name, value);
+      if (!problem) writeEnvVar(file, name, value);
+    } catch (e) {
+      problem = (e as Error).message;
+    }
+    this.envVarsWriteError = problem ? { name, message: problem } : undefined;
+    this.host.refresh();
+    this.post({ type: 'envVarsData', data: this.envVarsData() });
+    this.envVarsWriteError = undefined;
   }
 
   private probes = new Map<string, Promise<McpInfo>>();
@@ -644,7 +834,36 @@ export class HarnessPanel {
         this.postState(true);
         this.post({ type: 'detail', detail: this.selected ? this.detail(this.selected) : undefined });
         if (this.page && !this.selected) this.post({ type: 'page', ...this.page });
+        if (this.overviewOnReady) this.post({ type: 'usageToggle', reveal: true });
+        this.overviewOnReady = false;
         return;
+      // settings form
+      case 'settingsWrite':
+        this.settingsWrite(m.id, m.key, m.value, m.remove === true);
+        return;
+      // env vars
+      case 'claudeStatusRead': {
+        const service = this.host.claudeStatus;
+        if (!service) break;
+        this.post({ type: 'claudeStatus', status: service.cached(), checking: true });
+        const status = await service.check(m.force).catch(() => service.cached());
+        this.post({ type: 'claudeStatus', status });
+        break;
+      }
+      case 'claudeUpdate':
+        await this.host.claudeStatus?.update();
+        break;
+      case 'envVarsRead':
+        this.post({ type: 'envVarsData', data: this.envVarsData() });
+        return;
+      case 'envVarsWrite':
+        this.envVarsWrite(m.name, m.remove ? undefined : m.value ?? '');
+        return;
+      case 'envVarsReveal': {
+        const file = this.globalSettingsFile();
+        this.post({ type: 'envVarsRevealed', name: m.name, ...revealEnvVar(fs.existsSync(file) ? readText(file) : undefined, process.env, m.name) });
+        return;
+      }
       case 'select': {
         let saved = false;
         if (m.pending) {
@@ -887,6 +1106,14 @@ export class HarnessPanel {
         this.post({ type: 'usageHistory', data });
         return;
       }
+      case 'usageLimitsRead': {
+        if (!this.host.usageLimits) return;
+        const limits = await this.host.usageLimits(m.force).catch(
+          (): UsageLimits => ({ auth: 'unknown', windows: [], checkedAt: Date.now(), error: UNAVAILABLE })
+        );
+        this.post({ type: 'usageLimits', limits, thresholds: this.host.usageThresholds?.() ?? { warn: 75, crit: 90 } });
+        return;
+      }
       case 'session': {
         let data: unknown;
         try {
@@ -1110,6 +1337,10 @@ export class HarnessPanel {
         return;
       }
       case 'command':
+        if (m.command === 'closePanel') {
+          HarnessPanel.close();
+          return;
+        }
         if (m.command === 'openFile' && m.id && m.rel) {
           const asset = this.host.find(m.id);
           if (asset?.dir) await vscode.commands.executeCommand('vscode.open', vscode.Uri.joinPath(vscode.Uri.file(asset.dir), ...m.rel.split('/')));
@@ -1120,6 +1351,21 @@ export class HarnessPanel {
           const id = m.id && /^[\w-]+$/.test(m.id) ? m.id : undefined;
           const url = m.target === 'templates' ? SCHEDULED_TEMPLATES_URL : id && m.target === 'task' ? taskUrl(id) : id && m.target === 'project' ? projectUrl(id) : id && m.target === 'run' ? runUrl(id) : SCHEDULED_URL;
           void vscode.env.openExternal(vscode.Uri.parse(url));
+          return;
+        }
+        // settings form and env vars: the official documentation page; the host owns the URL, the webview only names the page.
+        if (m.command === 'openDocs') {
+          if (m.target === 'settings' || m.target === 'envVars') void vscode.env.openExternal(vscode.Uri.parse(docsUrl(m.target)));
+          // claude status: the Claude Code changelog, when the page could not read it
+          if (m.target === 'claudeChangelog') void vscode.env.openExternal(vscode.Uri.parse(CHANGELOG_PAGE_URL));
+          // usage limits: the Console's spend limits, and the API key cap settings
+          if (m.target === 'console') void vscode.env.openExternal(vscode.Uri.parse(CONSOLE_LIMITS_URL));
+          if (m.target === 'apiCaps') void vscode.commands.executeCommand('workbench.action.openSettings', 'claudeHarness.apiCaps');
+          return;
+        }
+        // the top bar's gear: the extension's own settings
+        if (m.command === 'openExtensionSettings') {
+          void vscode.commands.executeCommand(OPEN_EXTENSION_SETTINGS);
           return;
         }
         if (m.command === 'openCowork') {
@@ -1133,7 +1379,7 @@ export class HarnessPanel {
           return;
         }
         // These ask in the panel; the same commands from the left nav or a tree menu keep their dialog.
-        if (['delete', 'uninstallPlugin', 'retire', 'retireCopies', 'addSkillFromUrl', 'connectSkillSource', 'updateSkill', 'restoreSkills', 'linkSkillToRepo', 'share', 'syncFromGlobal', 'syncPlugin', 'syncMarketplace', 'syncMcp', 'pullToCode', 'compareCowork'].includes(m.command) || /^import[A-Z]/.test(m.command)) {
+        if (['delete', 'uninstallPlugin', 'installPlugin', 'removeMarketplace', 'retire', 'retireCopies', 'addSkillFromUrl', 'connectSkillSource', 'updateSkill', 'restoreSkills', 'linkSkillToRepo', 'share', 'syncFromGlobal', 'syncPlugin', 'syncMarketplace', 'syncMcp', 'pullToCode', 'compareCowork'].includes(m.command) || /^import[A-Z]/.test(m.command)) {
           await vscode.commands.executeCommand(`claudeHarness.${m.command}`, { fromPanel: true, id: m.id, scope: m.scope, plugin: m.plugin, market: m.market, kind: m.kind, into: m.into });
           return;
         }

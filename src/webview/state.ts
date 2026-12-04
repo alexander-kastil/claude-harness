@@ -4,7 +4,8 @@ import type { CheckSummary } from '../constitution';
 import type { Field, ScopeView } from '../harness';
 import type { McpInfo } from '../probe';
 import type { PermissionsData, PromptedResult } from '../permissions';
-import type { Detail, DistCheck, DistNote, ListLimits, Progress, Standard, UsageSession } from '../shared/messages';
+import type { ClaudeStatus } from '../claude-status';
+import type { Detail, DistCheck, DistNote, EnvVarsData, ListLimits, Progress, Standard, UsageSession } from '../shared/messages';
 
 export interface Draft {
   fields: Field[];
@@ -79,6 +80,16 @@ export interface State {
   routines?: any;
   /** The Routines page: the chip (all, cloud, repos), the open row key and the last write's outcome. */
   routinesPage?: { filter: string; open?: string; note?: string };
+  // settings form
+  /** The form tab of the global settings.json: the search, the Only set filter, the open groups and the control that had focus, kept across refreshes. */
+  settingsForm?: { query: string; definedOnly: boolean; open: string[]; focus?: string; inputError?: { key: string; message: string } };
+  // env vars
+  /** The Environment variables page: what the host read, and the search, the Only set filter, the secrets shown in clear and a refused value. */
+  envVarsData?: EnvVarsData;
+  // claude status: the last check, and whether one is running
+  claudeStatus?: ClaudeStatus;
+  claudeChecking?: boolean;
+  envVarsPage?: { query: string; definedOnly: boolean; revealed: Record<string, { file?: string; env?: string }>; inputError?: { name: string; message: string }; focus?: string; pendingAdd?: { name: string; value: string } };
   // permissions
   /** The Permissions page: the rules the host read, the tools that asked in the period, and what the page shows. */
   permissionsData?: PermissionsData;
@@ -108,7 +119,7 @@ export interface State {
   skillsCatalogResult?: any;
   skillsCatalogBusy?: boolean;
   /** The marketplace page on screen: its name, and where its Back button goes when it was opened from the Plugins page. */
-  marketPage?: { name: string; back?: { label: string; go: () => void } };
+  marketPage?: { name: string; back?: { label: string; go: () => void }; /** The search box text and the Installed only toggle. */ query?: string; installedOnly?: boolean };
   init?: any;
   sessions: Record<string, any[] | null | undefined>;
   allSessions: Set<string>;
@@ -121,6 +132,16 @@ export interface State {
   usageHistoryData?: any;
   /** The chip picked on the History views: `30d`, `90d` or `12m`. */
   usageHistoryPeriod?: string;
+  /** The current limits (`UsageLimits`) the host last sent; undefined before the page asks. */
+  usageLimits?: any;
+  /** True while the host reads the limits. */
+  usageLimitsLoading?: boolean;
+  /** `quota.warnPercent` and `quota.criticalPercent` from the host, for the bars' colours and marks. */
+  usageThresholds?: { warn: number; crit: number };
+  /** Ids of the limit windows whose by-model rows the user opened; all closed at first. */
+  usageLimitsOpen?: Set<string>;
+  /** Redraws the overview's limits block and its Refresh command in place. */
+  usageLimitsRefresh?: () => void;
   /** The desktop app's Cowork chats and artifacts; null while read, undefined before the nav asks. */
   coworkChats?: any;
   /** The Cowork sessions claude.ai lists; null while read. */
@@ -133,6 +154,8 @@ export interface State {
   coworkFilter?: string;
   /** Redraws the overview's session and repository blocks in place; set while the overview is built. */
   overviewRefresh?: () => void;
+  /** Replaces the overview's Marketplaces tile once the marketplaces are read. */
+  overviewMarketsRefresh?: () => void;
   kindPage?: any;
   sessionView: string;
   // teams
