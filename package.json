@@ -84,6 +84,52 @@
             "markdownDescription": "Folder of the global harness. Empty means `~/.claude`.",
             "order": 1
           },
+          "claudeHarness.claudeUpdates.notify": {
+            "type": "boolean",
+            "default": true,
+            "markdownDescription": "Show a notification, once per version, when a newer Claude Code is published on your `autoUpdatesChannel`. The **Claude CLI** row of the side bar shows the new version either way.",
+            "order": 90
+          },
+          "claudeHarness.apiCaps.fiveHour": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "default": null,
+            "minimum": 0,
+            "markdownDescription": "With an API key sign-in: a cap in USD for the last 5 hours. **Usage history** shows this machine's spend at API list prices against it. Empty or 0 means no cap. Subscriptions use their own limits.",
+            "order": 91
+          },
+          "claudeHarness.apiCaps.sevenDay": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "default": null,
+            "minimum": 0,
+            "markdownDescription": "With an API key sign-in: a cap in USD for the last 7 days. Empty or 0 means no cap.",
+            "order": 92
+          },
+          "claudeHarness.apiCaps.thirtyDay": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "default": null,
+            "minimum": 0,
+            "markdownDescription": "With an API key sign-in: a cap in USD for the last 30 days. Empty or 0 means no cap.",
+            "order": 92
+          },
+          "claudeHarness.apiCaps.month": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "default": null,
+            "minimum": 0,
+            "markdownDescription": "With an API key sign-in: a cap in USD for the current calendar month, reset on the 1st. Empty or 0 means no cap.",
+            "order": 93
+          },
           "claudeHarness.repoFolders": {
             "type": "array",
             "items": {
@@ -502,6 +548,18 @@
         "icon": "$(package)"
       },
       {
+        "command": "claudeHarness.showClaudeStatus",
+        "title": "Claude CLI Status",
+        "category": "Claude Harness",
+        "icon": "$(cloud-download)"
+      },
+      {
+        "command": "claudeHarness.updateClaude",
+        "title": "Update Claude Code",
+        "category": "Claude Harness",
+        "icon": "$(cloud-download)"
+      },
+      {
         "command": "claudeHarness.checkRepos",
         "title": "Check Harness",
         "category": "Claude Harness",
@@ -590,6 +648,24 @@
         "title": "Update Skills from their Source",
         "category": "Claude Harness",
         "icon": "$(cloud-download)"
+      },
+      {
+        "command": "claudeHarness.addMarketplace",
+        "title": "Add Marketplace...",
+        "category": "Claude Harness",
+        "icon": "$(add)"
+      },
+      {
+        "command": "claudeHarness.openMarketplaceSource",
+        "title": "Open Marketplace Source",
+        "category": "Claude Harness",
+        "icon": "$(link-external)"
+      },
+      {
+        "command": "claudeHarness.removeMarketplace",
+        "title": "Remove Marketplace...",
+        "category": "Claude Harness",
+        "icon": "$(trash)"
       },
       {
         "command": "claudeHarness.renameMarketplace",

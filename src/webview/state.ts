@@ -4,6 +4,7 @@ import type { CheckSummary } from '../constitution';
 import type { Field, ScopeView } from '../harness';
 import type { McpInfo } from '../probe';
 import type { PermissionsData, PromptedResult } from '../permissions';
+import type { ClaudeStatus } from '../claude-status';
 import type { Detail, DistCheck, DistNote, EnvVarsData, ListLimits, Progress, Standard, UsageSession } from '../shared/messages';
 
 export interface Draft {
@@ -85,6 +86,9 @@ export interface State {
   // env vars
   /** The Environment variables page: what the host read, and the search, the Only set filter, the secrets shown in clear and a refused value. */
   envVarsData?: EnvVarsData;
+  // claude status: the last check, and whether one is running
+  claudeStatus?: ClaudeStatus;
+  claudeChecking?: boolean;
   envVarsPage?: { query: string; definedOnly: boolean; revealed: Record<string, { file?: string; env?: string }>; inputError?: { name: string; message: string }; focus?: string; pendingAdd?: { name: string; value: string } };
   // permissions
   /** The Permissions page: the rules the host read, the tools that asked in the period, and what the page shows. */
@@ -115,7 +119,7 @@ export interface State {
   skillsCatalogResult?: any;
   skillsCatalogBusy?: boolean;
   /** The marketplace page on screen: its name, and where its Back button goes when it was opened from the Plugins page. */
-  marketPage?: { name: string; back?: { label: string; go: () => void } };
+  marketPage?: { name: string; back?: { label: string; go: () => void }; /** The search box text and the Installed only toggle. */ query?: string; installedOnly?: boolean };
   init?: any;
   sessions: Record<string, any[] | null | undefined>;
   allSessions: Set<string>;
@@ -128,6 +132,12 @@ export interface State {
   usageHistoryData?: any;
   /** The chip picked on the History views: `30d`, `90d` or `12m`. */
   usageHistoryPeriod?: string;
+  /** The current limits (`UsageLimits`) the host last sent; undefined before the page asks. */
+  usageLimits?: any;
+  /** True while the host reads the limits. */
+  usageLimitsLoading?: boolean;
+  /** Redraws the overview's limits block and its Refresh command in place. */
+  usageLimitsRefresh?: () => void;
   /** The desktop app's Cowork chats and artifacts; null while read, undefined before the nav asks. */
   coworkChats?: any;
   /** The Cowork sessions claude.ai lists; null while read. */

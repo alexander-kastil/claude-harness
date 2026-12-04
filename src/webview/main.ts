@@ -12,6 +12,7 @@ import { onBrowserHuntMessage, renderBrowserHunt } from './browser-hunt';
 import { onHandoverMessage, renderHandover } from './handover';
 import { onChatMessage, renderCoworkArtifacts, renderCoworkChat, renderCoworkChats } from './cowork-chats';
 import { askEnvVars, onEnvVarsMessage, renderEnvVars } from './env-vars';
+import { onClaudeStatusMessage, renderClaudeStatus } from './claude-status';
 import { onPermissionsMessage, renderPermissions } from './permissions';
 import { renderInit, renderMarket, renderMarkets, renderRepoOverview } from './pages';
 import { renderRepo } from './repo-page';
@@ -55,6 +56,9 @@ export function renderMain() {
       // env vars
       : state.page === 'env-vars'
         ? renderEnvVars()
+      // claude status
+      : state.page === 'claude-status'
+        ? renderClaudeStatus()
       // usage-history
       : state.page === 'usage-history'
         ? renderUsageHistoryPage()
@@ -167,6 +171,8 @@ onMessage(m => {
     const before = state.checks;
     state.checks = m.checks || {};
     state.standard = m.standard;
+    // claude status: the nav badge reads the last check
+    state.claudeStatus = m.claudeStatus ?? state.claudeStatus;
     if (m.lists) state.lists = m.lists;
     state.coworkShow = m.coworkShow !== false;
     repaintForChecks(before, true);
@@ -200,6 +206,8 @@ onMessage(m => {
     // worktrees
     state.worktrees = { ...state.worktrees, [m.scope]: m };
     if (state.repo === m.scope && state.repoTab === 'worktrees' && !state.detail) keepMainScroll(renderMain);
+  } else if (m.type === 'claudeStatus') {
+    onClaudeStatusMessage(m);
   } else if (m.type === 'envVarsData' || m.type === 'envVarsRevealed') {
     // env vars
     onEnvVarsMessage(m);
@@ -252,6 +260,11 @@ onMessage(m => {
   } else if (m.type === 'usageHistory') {
     state.usageHistoryData = m.data;
     if (!state.detail && (state.page === 'usage-history' || (state.repo && state.repoTab === 'history'))) renderMain();
+  } else if (m.type === 'usageLimits') {
+    state.usageLimits = m.limits;
+    state.usageLimitsLoading = false;
+    // Only the overview shows the limits; it redraws the block in place, so the search keeps its focus.
+    if (!state.detail && !state.repo && !state.page) state.usageLimitsRefresh?.();
   } else if (m.type === 'weekly') {
     state.weekly = m.list || [];
     if (!state.detail && state.repo && state.repoTab === 'models') renderMain();

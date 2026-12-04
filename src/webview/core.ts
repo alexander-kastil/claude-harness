@@ -298,6 +298,8 @@ export const showPage = (page, extra) => {
   }
   // env vars
   if (page === 'env-vars') vscode.postMessage({ type: 'envVarsRead' });
+  // claude status
+  if (page === 'claude-status') vscode.postMessage({ type: 'claudeStatusRead' });
   // security
   if (page === 'security') vscode.postMessage({ type: 'securityRead' });
   // syncTools

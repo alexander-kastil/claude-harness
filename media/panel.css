@@ -851,6 +851,11 @@ pre.json {
   padding-left: 40px;
 }
 
+/* Everything under a region head (Claude Code, Cowork, Repositories) is indented one step, so it reads as a child. */
+[role=tree] [role=treeitem]:not([data-nav^="r|"]) {
+  margin-left: 12px;
+}
+
 /* An entry of the Cowork region that opens claude.ai: glyph, name, the external-link mark at the end. */
 .row.cowork-link {
   grid-template-columns: 16px 1fr auto;
@@ -8300,10 +8305,46 @@ button.bh-step-chev:hover {
   margin-bottom: 12px;
 }
 
-.sf-search {
+.sf-search,
+.market-search {
   flex: 1 1 220px;
   max-width: 360px;
   margin: 0;
+}
+
+.dv-slash {
+  font-family: var(--vscode-editor-font-family), monospace;
+  margin-right: 4px;
+}
+
+.market-source-link {
+  color: var(--vscode-textLink-foreground);
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.market-source-link:hover {
+  text-decoration: underline;
+}
+
+.market-source-link:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder);
+  outline-offset: 2px;
+}
+
+.part-tag + .part-tag {
+  margin-left: 4px;
+}
+
+.market-filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.market-filter > .group-label {
+  margin: 0 0 0 auto;
 }
 
 .sf-only,
@@ -8530,6 +8571,53 @@ button.bh-step-chev:hover {
   font-size: 11px;
   color: var(--vscode-descriptionForeground);
 }
+/* usage limits: one row per window, a meter coloured by how close it is to the limit */
+/* One grid for all rows, so every bar starts and ends at the same place. */
+.usage-limit-rows {
+  display: grid;
+  grid-template-columns: max-content minmax(80px, 1fr) max-content max-content;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.usage-limit {
+  display: contents;
+}
+
+.usage-limit-bar {
+  height: 8px;
+  overflow: hidden;
+  border-radius: 4px;
+  background: var(--vscode-panel-border);
+}
+
+.usage-limit-fill {
+  display: block;
+  height: 100%;
+  background: var(--hx-on);
+}
+
+.usage-limit-bar.near .usage-limit-fill {
+  background: var(--vscode-editorWarning-foreground);
+}
+
+.usage-limit-bar.over .usage-limit-fill {
+  background: var(--vscode-errorForeground);
+}
+
+.usage-limit-pct {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.usage-limit-meta {
+  font-size: 12px;
+  color: var(--vscode-descriptionForeground);
+}
+
+.usage-limits {
+  margin-bottom: 14px;
+}
 /* end usage-history */
 
 /* teams */
@@ -8596,3 +8684,76 @@ button.bh-step-chev:hover {
   overflow-wrap: anywhere;
 }
 /* end teams */
+
+/* claude status: the Claude CLI page and the nav badge of an available update */
+.claude-status-facts {
+  border-collapse: collapse;
+  margin: 4px 0 12px;
+}
+.claude-status-facts th {
+  text-align: left;
+  font-weight: normal;
+  color: var(--hx-muted);
+  padding: 4px 16px 4px 0;
+  white-space: nowrap;
+}
+.claude-status-facts td {
+  padding: 4px 0;
+}
+.claude-status-facts td > .tag + .tag {
+  margin-left: 4px;
+}
+.claude-status-version {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  margin-right: 6px;
+}
+.claude-status-path {
+  color: var(--hx-muted);
+  font-family: var(--vscode-editor-font-family);
+  font-size: 0.9em;
+}
+.claude-status-line {
+  margin: 4px 0 12px;
+}
+.claude-status-h {
+  font-size: 1.1em;
+  margin: 16px 0 8px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--hx-rule);
+}
+.claude-status-entry {
+  width: 100%;
+  max-width: none;
+  border-bottom: 1px solid var(--hx-rule);
+}
+.claude-status-entry > summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  list-style: none;
+  padding: 6px 0;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.claude-status-entry > summary::-webkit-details-marker {
+  display: none;
+}
+.claude-status-entry > summary > .codicon {
+  transition: transform 0.15s;
+}
+.claude-status-entry[open] > summary > .codicon {
+  transform: rotate(90deg);
+}
+.claude-status-entry > .md {
+  width: 100%;
+  max-width: none;
+  padding: 0 0 10px 22px;
+  box-sizing: border-box;
+}
+.row > .count.claude-update-badge {
+  margin-left: auto;
+  background: var(--hx-on);
+  color: var(--hx-on-ink);
+}

@@ -87,7 +87,7 @@ export function load(a: Args): World {
   const extra = [...(a.flags.get('repo') ?? []), ...list(a, 'repos'), ...(one(a, 'from') && one(a, 'from') !== 'global' ? [one(a, 'from')!] : [])];
   const repos = knownRepos(extra, userConfig);
   const global = { ...globalScope(root), userConfig, mcpFile: userConfig };
-  const scopes = [global, ...repos.map(dir => repoScope(dir, userConfig))];
+  const scopes = [global, ...repos.map(dir => repoScope(dir, userConfig, root))];
   const views = scopes.map(s => ({ id: s.id, label: s.label, path: s.base, categories: scan(s) }));
   applyMcpState(views, userConfig);
   const plugins = pluginViews(root);

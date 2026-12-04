@@ -1,6 +1,6 @@
 // @ts-nocheck
 // GitHub Repo overview, marketplace health, a marketplace's page and the scaffold form.
-import { checkBadge, checkText, command, isOwnMarket, persist, select, showPage, showRepo, state, std, vscode } from './core';
+import { checkBadge, checkText, command, isOwnMarket, persist, select, showMarket, showPage, showRepo, state, std, vscode } from './core';
 import { confirmAt } from './confirm';
 import { aiGroup, countHead, el, icon, iconBtn, pageHead, plural, stateTag } from './dom';
 import { askDrawing, drawState, drawingFigure, drawingId, drawsWhat } from './drawing';
@@ -109,23 +109,57 @@ const syncCols = m => [
       track: ahead ? 'minmax(120px, 1fr)' : 'minmax(84px, 1fr)',
       muted: true,
       align: 'center',
-      cell: p => (p.ahead ? el('button', { className: 'secondary', title: `Sync plugin\nRefresh ${m.name} and update ${p.name} from ${p.installed} to ${p.source}.`, onclick: e => (e.stopPropagation(), syncPlugin(p.key)) }, icon('sync'), 'Sync plugin') : p.installed ? stateTag('current', 'ok') : stateTag('uninstalled', 'none')),
-      title: p => (p.ahead ? undefined : `Sync · ${p.installed ? 'Up to date' : 'Not installed'}\n${p.installed ? 'The installed copy matches the source.' : 'The plugin is not installed.'}${p.enabled ? '\nEnabled' : ''}`),
+      cell: p =>
+        p.ahead
+          ? el('button', { className: 'secondary', title: `Sync plugin\nRefresh ${m.name} and update ${p.name} from ${p.installed} to ${p.source}.`, onclick: e => (e.stopPropagation(), syncPlugin(p.key)) }, icon('sync'), 'Sync plugin')
+          : p.installed
+            ? stateTag('current', 'ok')
+            : // Not installed here: the Install button asks only for the scope; installs in other projects are named beside it.
+              [
+                el('button', { className: 'secondary', 'aria-label': `Install ${p.name}`, title: `Install\nInstall ${p.key}: you pick user, project or local scope, then a terminal runs claude plugin install.`, onclick: e => (hideHover(), e.stopPropagation(), command('installPlugin', { plugin: p.key })) }, icon('cloud-download'), 'Install'),
+                p.elsewhere && p.elsewhere.length ? el('span', { className: 'tag none market-elsewhere', title: `Installed in other projects\n${p.elsewhere.join('\n')}` }, icon('repo'), p.elsewhere.map(baseName).join(', ')) : null,
+              ],
+      title: p => (p.ahead || !p.installed ? undefined : `Sync · Up to date\nThe installed copy matches the source.${p.enabled ? '\nEnabled' : ''}`),
     };
   })(),
 ];
 
+// What a plugin is made of, before it is installed: one short tag per kind of component, the names in the hover.
+const PARTS: [string, string, string][] = [
+  ['skills', 'skill', 'mortar-board'],
+  ['agents', 'agent', 'hubot'],
+  ['commands', 'command', 'terminal'],
+  ['mcp', 'MCP server', 'server'],
+  ['lsp', 'LSP server', 'symbol-class'],
+  ['outputStyles', 'output style', 'paintcan'],
+];
+const containsCell = p => {
+  const c = p.contains;
+  if (!c) return el('span', { className: 'muted' }, 'not downloaded');
+  const tags = PARTS.filter(([k]) => c[k]?.length).map(([k, word, glyph]) => el('span', { className: 'tag none part-tag' }, icon(glyph), plural(c[k].length, word)));
+  if (c.hooks) tags.push(el('span', { className: 'tag none part-tag' }, icon('zap'), 'hooks'));
+  return tags.length ? tags : el('span', { className: 'muted' }, 'nothing found');
+};
+const containsTip = p => {
+  const c = p.contains;
+  if (!c) return 'Contains\nThe plugin comes from its own git or npm source, which Claude Code downloads only when it is installed.';
+  const lines = PARTS.filter(([k]) => c[k]?.length).map(([k, word]) => `${/^[A-Z]/.test(word) ? word : `${word[0].toUpperCase()}${word.slice(1)}`}s: ${c[k].join(', ')}`);
+  if (c.hooks) lines.push('Hooks: yes');
+  return ['Contains', ...(lines.length ? lines : ['No skills, agents, commands, MCP or LSP servers, output styles or hooks in its folder.'])].join('\n');
+};
+
+const baseName = (p: string) => (p === 'unknown' ? 'unknown project' : p.split(/[\\/]/).filter(Boolean).pop() || p);
+
 const pluginAsset = key => state.views.flatMap(v => (v.categories.find(c => c.kind === 'plugin') || { items: [] }).items).find(a => a.name === key);
 
-// The fold state of the page's groups and marketplaces is the shared one of the type pages (state.foldedGroups, remembered).
-const marketKey = m => `market|${m.name}`;
+// The fold state of the page's groups is the shared one of the type pages (state.foldedGroups, remembered).
 const groupKey = title => `page|marketplaces|${title}`;
 
 export function renderMarkets() {
   const list = state.markets;
   const body = el('div', { className: 'main-body' });
   if (!list) body.append(el('div', { className: 'empty flush' }, 'Reading the marketplaces...'));
-  else if (!list.length) body.append(el('div', { className: 'empty flush' }, 'No marketplace registered. Add one with claude plugin marketplace add.'));
+  else if (!list.length) body.append(el('div', { className: 'empty flush' }, 'No marketplace registered. Add one with the Add button.'));
   else {
     // The owner's own marketplaces, the directory sources on disk, come first as a group of their own.
     const local = list.filter(m => isOwnMarket(m));
@@ -135,50 +169,42 @@ export function renderMarkets() {
       const foldedGroup = !!title && state.foldedGroups.has(groupKey(title));
       if (title) body.append(groupHead('origin-label', groupKey(title), foldedGroup, glyph, title, items.length, renderMain));
       if (foldedGroup) continue;
-      for (const m of items) {
-        const ahead = m.plugins.filter(p => p.ahead).length;
-        const folded = state.foldedGroups.has(marketKey(m));
-        body.append(
-          el(
-            'div',
-            { className: 'recent' },
-            groupHead('origin-label market-heading', marketKey(m), folded, 'package', m.name, m.plugins.length, renderMain, undefined, [
-              el('span', { className: 'market-source', title: sourceTip(m) }, icon(SOURCE_ICONS[m.kind] ?? 'question'), `${sourceToken(m)} · ${sourceName(m)}`),
-              ahead ? el('span', { className: 'tag warn' }, `${ahead} ahead`) : null,
-              el('span', { className: 'spacer' }),
-              isOwnMarket(m) ? el('button', { className: 'secondary', onclick: e => (e.stopPropagation(), command('renameMarketplace', { market: m.name })) }, icon('edit'), 'Rename...') : null,
-            ]),
-            folded
-              ? null
-              : m.plugins.length
-                ? gridTable(
-                    [{ head: 'Plugin', track: 'minmax(120px, 2fr)', cls: 'at-name', cell: p => [icon('extensions'), el('span', { className: 'at-label' }, p.name)] }, ...syncCols(m)],
-                    m.plugins.map(p => {
-                      const a = pluginAsset(p.key);
-                      return a ? Object.assign({}, p, { open: () => select(a.id) }) : p;
-                    }),
-                    `Plugins of ${m.name}`
-                  )
-                : el('div', { className: 'empty flush' }, 'None installed')
-          )
-        );
-      }
+      // A summary: one row per marketplace; its plugins, Install and Sync live on its own page, which the row opens.
+      body.append(
+        gridTable(
+          [
+            { head: 'Marketplace', track: 'minmax(140px, 2fr)', cls: 'at-name', cell: m => [icon(marketIcon(m)), el('span', { className: 'at-label' }, m.name)], title: m => `${m.name}\nOpen its plugins.` },
+            { head: 'Source', track: 'minmax(120px, 3fr)', muted: true, wide: true, low: true, cell: m => sourceLine(m), title: m => sourceTip(m) },
+            { head: 'Plugins', track: 'minmax(64px, 1fr)', muted: true, align: 'center', cell: m => String(m.plugins.length) },
+            { head: 'Installed', track: 'minmax(72px, 1fr)', muted: true, align: 'center', tip: 'Installed\nInstalled for you or for this repo', cell: m => String(m.plugins.filter(p => p.installed).length) },
+            {
+              head: 'Ahead',
+              track: 'minmax(72px, 1fr)',
+              align: 'center',
+              tip: 'Ahead\nPlugins whose source is newer than the installed copy; sync them on the marketplace page.',
+              cell: m => {
+                const n = m.plugins.filter(p => p.ahead).length;
+                return n ? el('span', { className: 'tag warn' }, `${n} ahead`) : '';
+              },
+            },
+            {
+              head: '',
+              track: 'minmax(72px, auto)',
+              align: 'center',
+              cell: m => [
+                isOwnMarket(m) ? iconBtn('edit', `Rename ${m.name}...`, e => (hideHover(), e.stopPropagation(), command('renameMarketplace', { market: m.name }))) : null,
+                confirmAt(iconBtn('trash', `Remove ${m.name}...`, e => (hideHover(), e.stopPropagation(), command('removeMarketplace', { market: m.name }))), 'panel', `removeMarketplace:${m.name}`),
+              ],
+            },
+          ],
+          items.map(m => Object.assign({}, m, { open: () => showMarket(m.name) })),
+          title || 'Marketplaces'
+        )
+      );
     }
   }
-  return el('section', { className: 'main' }, countHead('package', 'Marketplaces', list ? plural(list.length, 'marketplace') : 'Reading...', list && list.length ? foldAll(list) : null, iconBtn('refresh', 'Reload', () => vscode.postMessage({ type: 'marketplaces' }))), body);
-}
-
-// One toggle for the page head: folds every marketplace while any is open, else opens them all.
-function foldAll(list) {
-  // The group heads fold with the marketplaces: one toggle for all of them.
-  const keys = [...list.map(marketKey), ...(list.some(m => isOwnMarket(m)) ? [groupKey('Local, on disk')] : []), ...(list.some(m => isOwnMarket(m)) && list.some(m => !isOwnMarket(m)) ? [groupKey('Hosted')] : [])];
-  const anyOpen = keys.some(k => !state.foldedGroups.has(k));
-  return iconBtn(anyOpen ? 'collapse-all' : 'expand-all', anyOpen ? 'Collapse all' : 'Expand all', () => {
-    hideHover();
-    for (const k of keys) anyOpen ? state.foldedGroups.add(k) : state.foldedGroups.delete(k);
-    persist();
-    renderMain();
-  });
+  const add = iconBtn('add', 'Add marketplace...', () => (hideHover(), command('addMarketplace')));
+  return el('section', { className: 'main' }, countHead('package', 'Marketplaces', list ? plural(list.length, 'marketplace') : 'Reading...', add, iconBtn('refresh', 'Reload', () => vscode.postMessage({ type: 'marketplaces' }))), body);
 }
 
 // One marketplace: a head like the Plugins page's, the drawing of what it offers with its Harness and Process toggle, and its plugins.
@@ -188,6 +214,8 @@ export function renderMarket() {
   const drawn = { id: `market:${page.name}`, kind: 'market', name: page.name };
   if (m) askDrawing(drawn, page);
   const body = el('div', { className: 'main-body', onscroll: hideHover });
+  let tableHost = null;
+  let filterRow = null;
   if (!state.markets) body.append(el('div', { className: 'empty flush' }, 'Reading the marketplace...'));
   else if (!m) body.append(el('div', { className: 'empty flush' }, `${page.name} is not a registered marketplace any more.`));
   else
@@ -195,25 +223,62 @@ export function renderMarket() {
       el(
         'div',
         { className: 'market-page' },
-        el('div', { className: 'market-head' }, el('span', { className: 'market-source', title: sourceTip(m) }, icon(SOURCE_ICONS[m.kind] ?? 'question'), `${sourceToken(m)} · ${sourceName(m)}`)),
+        // The source line is a link: the host opens the GitHub or git page, or shows a folder source on disk.
+        el(
+          'div',
+          { className: 'market-head' },
+          el(
+            'a',
+            { className: 'market-source market-source-link', href: '#', title: `${sourceTip(m)}\n${m.kind === 'directory' || m.kind === 'file' ? 'Click to show the folder.' : 'Click to open the source.'}`, onclick: e => (e.preventDefault(), hideHover(), command('openMarketplaceSource', { market: m.name })) },
+            icon(SOURCE_ICONS[m.kind] ?? 'question'),
+            `${sourceToken(m)} · ${sourceName(m)}`,
+            icon(m.kind === 'directory' || m.kind === 'file' ? 'folder-opened' : 'link-external')
+          )
+        ),
         drawingFigure(drawn),
-        el('div', { className: 'group-label' }, plural(m.plugins.length, 'plugin')),
+        (filterRow = el('div', { className: 'market-filter' }, el('span', { className: 'group-label' }, plural(m.plugins.length, 'plugin')))),
         m.plugins.length
-          ? gridTable(
+          ? (tableHost = el('div', { className: 'market-plugins' }))
+          : el('div', { className: 'empty flush' }, m.kind === 'directory' ? 'Its catalog lists no plugins.' : 'None installed from it.')
+      )
+    );
+  // The search box and the Installed only toggle refill the table alone, so the box keeps its focus while typing.
+  const fill = () => {
+    if (!tableHost || !m) return;
+    const q = (page.query || '').trim().toLowerCase();
+    const shown = m.plugins.filter(p => (!page.installedOnly || p.installed) && (!q || p.name.toLowerCase().includes(q) || (p.description || '').toLowerCase().includes(q)));
+    tableHost.replaceChildren(
+      shown.length
+        ? gridTable(
               [
                 { head: 'Plugin', track: 'minmax(140px, 2fr)', cls: 'at-name', cell: p => [icon(p.enabled ? 'pass-filled' : 'circle-large-outline'), el('span', { className: 'at-label' }, p.name)], title: p => `${p.name}\n${p.enabled ? 'Enabled' : p.installed ? 'Installed, disabled' : 'Not installed'}` },
+                { head: 'Contains', track: 'minmax(120px, 2fr)', muted: true, low: true, cell: containsCell, title: containsTip },
                 ...(m.plugins.some(p => p.description) ? [{ head: 'Description', track: 'minmax(100px, 3fr)', muted: true, wide: true, cell: p => p.description || '', title: p => p.description }] : []),
                 ...syncCols(m),
               ],
-              m.plugins.map(p => {
+              shown.map(p => {
                 const a = pluginAsset(p.key);
                 return a ? Object.assign({}, p, { open: () => select(a.id), className: a.enabled ? '' : 'disabled' }) : p;
               }),
               `Plugins of ${m.name}`
             )
-          : el('div', { className: 'empty flush' }, m.kind === 'directory' ? 'Its catalog lists no plugins.' : 'None installed from it.')
-      )
+        : el('div', { className: 'empty flush market-nomatch', role: 'status' }, page.installedOnly && !q ? 'No plugin of this marketplace is installed here.' : 'No plugin matches.')
     );
+  };
+  fill();
+  const search = m && m.plugins.length
+    ? el('input', { type: 'search', className: 'market-search', placeholder: 'Search plugins', 'aria-label': 'Search plugins by name or description', value: page.query || '', oninput: e => ((page.query = e.target.value), fill()) })
+    : null;
+  const only = m && m.plugins.length
+    ? el(
+        'label',
+        { className: 'sf-only', title: 'Installed only\nOn: shows only the plugins installed for you or for this repo. Off: shows every plugin the marketplace offers.' },
+        el('input', { type: 'checkbox', role: 'switch', checked: !!page.installedOnly, onchange: e => ((page.installedOnly = e.target.checked), fill()) }),
+        el('span', {}, 'Installed only')
+      )
+    : null;
+  // The filters sit on the left of the plugin count row, above the table they filter.
+  if (filterRow && search) filterRow.prepend(search, only);
   const installed = m ? m.plugins.filter(p => p.installed).length : 0;
   const enabled = m ? m.plugins.filter(p => p.enabled).length : 0;
   const ahead = m ? m.plugins.filter(p => p.ahead).length : 0;
@@ -225,6 +290,7 @@ export function renderMarket() {
     m ? [plural(m.plugins.length, 'plugin'), installed ? `${installed} installed` : '', enabled ? `${enabled} enabled` : '', ahead ? `${ahead} ahead` : ''].filter(Boolean).join(' · ') : state.markets ? 'Not registered' : 'Reading...',
     back,
     m && m.kind === 'directory' ? iconBtn('edit', 'Rename marketplace...', () => command('renameMarketplace', { market: m.name })) : null,
+    m ? confirmAt(iconBtn('trash', 'Remove marketplace...', () => (hideHover(), command('removeMarketplace', { market: m.name }))), 'panel', `removeMarketplace:${m.name}`) : null,
     iconBtn('refresh', 'Reload', () => vscode.postMessage({ type: 'marketplaces' })),
     // One press for every plugin that is ahead, after one card that lists them; shown only while one is.
     ahead

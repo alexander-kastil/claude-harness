@@ -3,7 +3,7 @@
 import { repoContext } from './context';
 import { bylineNodes } from './byline';
 import { kindLabel, labelOf, matches, persist, select, showRepo, state, total, vscode } from './core';
-import { el, fmtAgo, fmtDate, fmtDur, highlight, icon, logo, plural, pressable, stateTag, tag } from './dom';
+import { cmdBar, cmdBox, el, fmtAgo, fmtDate, fmtDur, highlight, icon, logo, plural, pressable, stateTag, tag } from './dom';
 import { hideHover } from './hover';
 import { huntButton } from './hunt';
 import { securityButton } from './security';
@@ -13,6 +13,7 @@ import { fmtUsd } from './session-page';
 import { filterSessions, sessionIcon, showSession } from './sessions';
 import { gridTable } from './tables';
 import { askWeekly, repoWeek } from './week';
+import { refreshLimitsCmd, renderUsageLimits } from './usage-limits';
 // remote
 import { remoteTag } from './remote';
 
@@ -265,6 +266,15 @@ export function renderOverview() {
   };
   state.overviewRefresh = draw;
   draw();
+  // usage limits: the account's state right now, beside the harness summary; redrawn in place with its Refresh command.
+  const limitsBox = el('div', {});
+  const limitsBar = el('div', {});
+  const drawLimits = () => {
+    limitsBox.replaceChildren(renderUsageLimits());
+    limitsBar.replaceChildren(cmdBar(cmdBox('Usage limits', '', refreshLimitsCmd(drawLimits))));
+  };
+  state.usageLimitsRefresh = drawLimits;
+  drawLimits();
   showTab(false);
   const search = el(
     'div',
@@ -289,7 +299,8 @@ export function renderOverview() {
       'header',
       { className: 'main-head' },
       el('span', { className: 'big' }, logo('logo-lg')),
-      el('div', { className: 'title' }, el('h1', {}, 'Claude Harness'), el('div', { className: 'path meta' }, `${global ? total(global) : 0} global assets · ${plural(repos.length, 'repository')}`))
+      el('div', { className: 'title' }, el('h1', {}, 'Claude Harness'), el('div', { className: 'path meta' }, `${global ? total(global) : 0} global assets · ${plural(repos.length, 'repository')}`)),
+      limitsBar
     ),
     (body = el(
       'div',
@@ -306,6 +317,7 @@ export function renderOverview() {
           )
         )
       ),
+      limitsBox,
       tabsBox,
       search,
       results,

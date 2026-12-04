@@ -30,6 +30,8 @@ import type { RoutinesList, WriteResult } from './routines';
 import type { PermissionsData, PermissionsWrite, PromptedResult } from './permissions';
 import type { SecurityReport } from './security';
 import type { SyncToolsHost } from './sync-tools-host';
+import { CHANGELOG_PAGE_URL, type ClaudeStatus } from './claude-status';
+import { CONSOLE_LIMITS_URL, UNAVAILABLE, type UsageLimits } from './usage-limits';
 import type { CatalogResult } from './skills-catalog';
 import { chatById, insideData, loadChat, loadChats } from './cowork-chats';
 import type { DownloadFile, HandoverCard, HandoverRepo, HandoverSeed, HandoverSource } from './cowork-handover';
@@ -124,6 +126,8 @@ export interface PanelHost {
   // usage-history
   /** Cost per day and project of every account over the last 12 months, at API list prices. */
   usageHistory?(): Promise<unknown>;
+  /** The current usage limits, read through the `claude` CLI and cached for 2 minutes; `force` reads again. */
+  usageLimits?(force?: boolean): Promise<UsageLimits>;
   /** The Cowork sessions claude.ai lists, read with one GET. */
   coworkSessions?(): Promise<CloudSessions>;
   /** The Handover tool: inbox, sources, Claude's draft and Continue in terminal. */
@@ -158,6 +162,13 @@ export interface PanelHost {
   securityResolve?(id: string, answer: Answer, ask: (c: Confirm) => void): SecurityReport | undefined;
   // syncTools
   syncTools?: SyncToolsHost;
+  // claude status
+  /** The Claude CLI page: the last check, a check (`force` skips the cache), and Update. */
+  claudeStatus?: {
+    cached(): ClaudeStatus | undefined;
+    check(force?: boolean): Promise<ClaudeStatus>;
+    update(): Promise<void>;
+  };
   // skills-catalog
   /** Searches the public skills on skills.sh; called only when a search runs. */
   skillsCatalogSearch?(query: string): Promise<CatalogResult>;
@@ -417,7 +428,7 @@ export class HarnessPanel {
 
   /** A refresh that found nothing new posts nothing: the panel would only rebuild its sidebar from 1.6 MB it already has. A panel that just loaded asks with `force`. */
   private postState(force = false): void {
-    const state: ToWebview = { type: 'state', views: this.host.views(), cowork: this.host.cowork?.(), checks: this.host.checks?.() ?? {}, standard: this.host.standard?.(), lists: listLimits(), coworkShow: coworkShown() };
+    const state: ToWebview = { type: 'state', views: this.host.views(), cowork: this.host.cowork?.(), checks: this.host.checks?.() ?? {}, standard: this.host.standard?.(), claudeStatus: this.host.claudeStatus?.cached(), lists: listLimits(), coworkShow: coworkShown() };
     const key = JSON.stringify(state);
     if (!force && key === this.postedState) return;
     this.postedState = key;
@@ -804,6 +815,17 @@ export class HarnessPanel {
         this.settingsWrite(m.id, m.key, m.value, m.remove === true);
         return;
       // env vars
+      case 'claudeStatusRead': {
+        const service = this.host.claudeStatus;
+        if (!service) break;
+        this.post({ type: 'claudeStatus', status: service.cached(), checking: true });
+        const status = await service.check(m.force).catch(() => service.cached());
+        this.post({ type: 'claudeStatus', status });
+        break;
+      }
+      case 'claudeUpdate':
+        await this.host.claudeStatus?.update();
+        break;
       case 'envVarsRead':
         this.post({ type: 'envVarsData', data: this.envVarsData() });
         return;
@@ -1057,6 +1079,14 @@ export class HarnessPanel {
         this.post({ type: 'usageHistory', data });
         return;
       }
+      case 'usageLimitsRead': {
+        if (!this.host.usageLimits) return;
+        const limits = await this.host.usageLimits(m.force).catch(
+          (): UsageLimits => ({ auth: 'unknown', windows: [], checkedAt: Date.now(), error: UNAVAILABLE })
+        );
+        this.post({ type: 'usageLimits', limits });
+        return;
+      }
       case 'session': {
         let data: unknown;
         try {
@@ -1295,6 +1325,11 @@ export class HarnessPanel {
         // settings form and env vars: the official documentation page; the host owns the URL, the webview only names the page.
         if (m.command === 'openDocs') {
           if (m.target === 'settings' || m.target === 'envVars') void vscode.env.openExternal(vscode.Uri.parse(docsUrl(m.target)));
+          // claude status: the Claude Code changelog, when the page could not read it
+          if (m.target === 'claudeChangelog') void vscode.env.openExternal(vscode.Uri.parse(CHANGELOG_PAGE_URL));
+          // usage limits: the Console's spend limits, and the API key cap settings
+          if (m.target === 'console') void vscode.env.openExternal(vscode.Uri.parse(CONSOLE_LIMITS_URL));
+          if (m.target === 'apiCaps') void vscode.commands.executeCommand('workbench.action.openSettings', 'claudeHarness.apiCaps');
           return;
         }
         if (m.command === 'openCowork') {
@@ -1308,7 +1343,7 @@ export class HarnessPanel {
           return;
         }
         // These ask in the panel; the same commands from the left nav or a tree menu keep their dialog.
-        if (['delete', 'uninstallPlugin', 'retire', 'retireCopies', 'addSkillFromUrl', 'connectSkillSource', 'updateSkill', 'restoreSkills', 'linkSkillToRepo', 'share', 'syncFromGlobal', 'syncPlugin', 'syncMarketplace', 'syncMcp', 'pullToCode', 'compareCowork'].includes(m.command) || /^import[A-Z]/.test(m.command)) {
+        if (['delete', 'uninstallPlugin', 'installPlugin', 'removeMarketplace', 'retire', 'retireCopies', 'addSkillFromUrl', 'connectSkillSource', 'updateSkill', 'restoreSkills', 'linkSkillToRepo', 'share', 'syncFromGlobal', 'syncPlugin', 'syncMarketplace', 'syncMcp', 'pullToCode', 'compareCowork'].includes(m.command) || /^import[A-Z]/.test(m.command)) {
           await vscode.commands.executeCommand(`claudeHarness.${m.command}`, { fromPanel: true, id: m.id, scope: m.scope, plugin: m.plugin, market: m.market, kind: m.kind, into: m.into });
           return;
         }

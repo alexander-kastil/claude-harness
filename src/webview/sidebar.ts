@@ -10,6 +10,7 @@ import { showKindPage } from './kind-page';
 import { render } from './main';
 import { marketIcon, sourceTip } from './pages';
 import { envVarsNavRow } from './env-vars';
+import { claudeStatusNavRow } from './claude-status';
 import { permissionsNavRow } from './permissions';
 import { splitDescription } from './refs';
 import { sessionDesc, sessionIcon, showSession, showSessionsPage } from './sessions';
@@ -248,6 +249,8 @@ export function renderCategories(list, view, q, nested) {
     if (cat.kind === 'settings' && view.id === 'global') list.append(permissionsNavRow(treeItem, base + 1));
     // env vars
     if (cat.kind === 'settings' && view.id === 'global') list.append(envVarsNavRow(treeItem, base + 1, () => showPage('env-vars')));
+    // claude status
+    if (cat.kind === 'settings' && view.id === 'global') list.append(claudeStatusNavRow(treeItem, base + 1, () => showPage('claude-status')));
     if (!items.length) list.append(el('div', { className: 'empty' }, 'None'));
     const row = a => {
       const selected = state.detail && state.detail.asset.id === a.id;
@@ -310,6 +313,11 @@ function renderMarketsNode(list, q) {
         { className: `section-head${current ? ' selected' : ''}`, onclick: () => (toggle(), showPage('marketplaces')) },
         el('span', { className: 'twistie' }, icon(collapsed ? 'chevron-right' : 'chevron-down')),
         el('span', { className: 'label' }, 'Marketplaces'),
+        // Like Install plugin on the Plugins head: Add marketplace runs from the nav without opening the page.
+        iconBtn('add', 'Add marketplace...', e => {
+          e.stopPropagation();
+          command('addMarketplace');
+        }),
         el('span', { className: 'count' }, state.markets ? all.length : '...')
       ),
       's|markets',

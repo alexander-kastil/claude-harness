@@ -97,7 +97,14 @@ export class Session {
     // The desktop app's data is the owner's own: a test run reads an empty folder unless the test names a fixture.
     const noApp = path.join(this.root, 'no-claude-desktop');
     fs.mkdirSync(noApp, { recursive: true });
-    const env = { ...process.env, USERPROFILE: this.fixture.home, HOME: this.fixture.home, CLAUDE_HARNESS_LOCALAPPDATA: process.env.CLAUDE_HARNESS_LOCALAPPDATA || noApp };
+    const env = {
+      ...process.env,
+      USERPROFILE: this.fixture.home,
+      HOME: this.fixture.home,
+      CLAUDE_HARNESS_LOCALAPPDATA: process.env.CLAUDE_HARNESS_LOCALAPPDATA || noApp,
+      // The overview's limits never start a real claude: a missing file reads as "unavailable" unless a test names one.
+      CLAUDE_HARNESS_USAGE_LIMITS: process.env.CLAUDE_HARNESS_USAGE_LIMITS || path.join(this.root, 'no-usage-limits.json'),
+    };
     const args = [`--user-data-dir=${this.ud}`, `--extensions-dir=${this.ext}`, `--extensionDevelopmentPath=${this.extensionPath || repoRoot}`, `--remote-debugging-port=${this.port}`, '--new-window', '--skip-welcome', '--skip-release-notes', '--disable-workspace-trust', path.join(this.root, 'repos', 'shop-api')];
     spawn(this.code, args, { env, detached: true, stdio: 'ignore' }).unref();
     for (let i = 0; i < 60; i++) {

@@ -8,22 +8,30 @@
 </tr>
 </table>
 
-The Marketplace health page lists each marketplace you have added, with its plugins. It shows which installed plugins are behind their source. Use it before you update plugins or rename a marketplace. Each marketplace also has a page of its own, see [Marketplace page](#marketplace-page).
+The Marketplace health page is a summary of the marketplaces you have added: one row per marketplace, with how many plugins it offers, how many are installed here and how many are behind their source. Use it to add or remove a marketplace, and open a marketplace's own page to find, install and sync its plugins, see [Marketplace page](#marketplace-page).
 
 ![Marketplace health page with a plugin whose source is ahead of the installed copy](images/marketplace-health.png)
 
 ## Read the page
 
-The marketplaces are in two groups: **Local, on disk** for your own directory marketplaces comes first, then **Hosted** for the others. When there is no directory marketplace, the list has no group headings. Each marketplace shows its source kind (`github` or `directory`) and its location. A tag reads "1 ahead" when a plugin's source version is newer than the installed copy.
+The marketplaces are in two groups: **Local, on disk** for your own directory marketplaces comes first, then **Hosted** for the others. When there is no directory marketplace, the table has no group headings.
 
 | Column | Meaning |
 | --- | --- |
-| Plugin | The plugin name |
-| Installed | The installed version, empty when the plugin is not installed |
-| Latest | The version the marketplace offers. The column shows only when a plugin lists one. |
-| Sync | A **Sync plugin** button when the source is ahead of the installed copy, otherwise `current` or `uninstalled`. The hover card of `current` or `uninstalled` says which, and adds "Enabled" when the plugin is on. While at least one plugin is ahead, the column's header is a **Sync all** button. |
+| Marketplace | The name, with the icon of its source kind |
+| Source | Where it comes from, such as `github · anthropics/claude-plugins-official` or a folder |
+| Plugins | How many plugins it offers |
+| Installed | How many of them are installed in the current context (see [Installed here](plugins.md#installed-here)) |
+| Ahead | An "N ahead" tag when installed plugins are behind their source |
+| Actions | **Rename...** for a directory marketplace, and **Remove** |
 
-**Sync plugin** refreshes the marketplace and updates that plugin from it, after a card that names both versions. The same command is **Claude Harness: Sync Plugin from Its Marketplace...** in the plugin's right-click menu. **Sync all** syncs every plugin of that marketplace that is ahead in one go, see [Sync every plugin that is ahead](#sync-every-plugin-that-is-ahead).
+Click a row to open that marketplace's page. The page lists no plugins and has no Sync: those are on each marketplace's page.
+
+| Button | What it does |
+| --- | --- |
+| Add marketplace... | Asks for the source: a GitHub `owner/repo`, a git URL, or a local folder picked in the folder dialog. A terminal then runs `claude plugin marketplace add <source>`, with a folder path in quotes. Cancel at any step and nothing runs. The `+` on the **Marketplaces** head of the sidebar does the same, and so does **Claude Harness: Add Marketplace...** in the command palette. |
+| Reload | Reads the marketplaces again |
+| Remove (on a row) | Shows a card under the button that names the plugins installed from that marketplace here. **Remove** on the card runs `claude plugin marketplace remove <name>` in a terminal; the plugins stay installed, and Claude Code decides what happens to them. |
 
 Open the page from the package icon in the sidebar header, the **Marketplaces** header in the sidebar, or **Claude Harness: Marketplace Health** in the command palette.
 
@@ -31,15 +39,20 @@ Open the page from the package icon in the sidebar header, the **Marketplaces** 
 
 The **Marketplaces** section of the sidebar, under **Plugins** and above **Repositories**, lists every marketplace Claude Code knows, with the icon of its source kind and a second line such as `28 plugins · 11 ahead`. Click a row to open that marketplace's page. Click the section header to fold or unfold it and to open Marketplace health. On the [Plugins page](plugins.md), the name in each marketplace heading is a link to the same page; its **Back** button then returns to the Plugins page.
 
-The page has a header like the Plugins page: the package icon, the marketplace name and a count line such as `28 plugins · 28 installed · 28 enabled · 11 ahead`. Under it are the source (for example `local · integrations-marketplace`, with the full source and folder in the hover card) and the table of its plugins.
+The page has a header like the Plugins page: the package icon, the marketplace name and a count line such as `28 plugins · 28 installed · 28 enabled · 11 ahead`. Under it is the source, for example `github · anthropics/claude-plugins-official`. The source is a link: a GitHub or git source opens its web page in the browser, and a folder source shows the folder in the system file explorer. A source the extension cannot turn into a web page or a folder opens nothing.
+
+![Marketplace page with the search box, the Installed only switch and the Contains column](images/marketplace-page.png)
+
+Above the table, on the left of the plugin count, are a search box and an **Installed only** switch. The search keeps the plugins whose name or description contains the text, ignoring case. The switch keeps the plugins installed in the current context. The two combine, and when nothing matches the page says "No plugin matches."
 
 | Column | Meaning |
 | --- | --- |
 | Plugin | The plugin name, with a filled check when it is enabled |
+| Contains | What the plugin is made of: skills, agents, commands, MCP servers, LSP servers, output styles and hooks, with the names in the hover. It is read from the marketplace's copy of the plugin or from the installed copy. A plugin whose catalog points to its own git repository or npm package is not on disk until it is installed, and says "not downloaded". |
 | Description | What the catalog or the plugin's manifest says it does |
 | Installed | The installed version |
 | Latest | The version the marketplace offers |
-| Sync | The same column as on Marketplace health: **Sync plugin**, `current` or `uninstalled`, with **Sync all** in its header while one plugin is ahead |
+| Sync | **Sync plugin** when the source is ahead, otherwise `current`, with **Sync all** in its header while one plugin is ahead. A plugin that is not installed here has an **Install** button instead: it asks only for the scope (user, project or local) and runs `claude plugin install <plugin>@<marketplace> --scope <scope>` in a terminal. A plugin installed only in another project also carries a tag with that project's folder name. |
 
 Click a row of an installed plugin to open its page. That page's **Back** returns to the marketplace.
 
@@ -47,6 +60,7 @@ Click a row of an installed plugin to open its page. That page's **Back** return
 | --- | --- |
 | Back | Returns to Marketplace health, or to the Plugins page when you came from there |
 | Rename marketplace... | Renames a directory marketplace. Shown for directory marketplaces only. See [Rename a directory marketplace](#rename-a-directory-marketplace). |
+| Remove | Removes the marketplace after the same card as on Marketplace health |
 | Reload | Reads the marketplace again |
 | Sync N plugins | Syncs every plugin that is ahead. Shown while at least one is, with the count in its label. |
 | Draw with Claude | Sits in the Claude group, last at the right end of the header. One press draws two drawings, shown above the table with a toggle: Harness, the marketplace's plugins and what each brings, and Process, how the plugins call, gate or plug into each other. A card asks first, because the run counts against your plan. |

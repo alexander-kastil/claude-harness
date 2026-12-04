@@ -234,6 +234,7 @@ export const KIND_FACTS = {
     ['Version', 84, a => a.description.split(' · ')[1] || ''],
     ['Enabled', 64, a => (a.enabled ? 'enabled' : 'disabled'), undefined, undefined, pluginSwitch],
   ],
+  hook: [['Runs', 260, a => a.description, a => `Runs\n${a.description.split(' | ').join('\n')}`, undefined, undefined, true]],
   settings: [['Keys', 52, a => a.description.replace(/ keys$/, '')]],
 };
 KIND_FACTS.mod = KIND_FACTS.plugin;

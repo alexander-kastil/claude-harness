@@ -21,7 +21,7 @@ import { handoverHost } from './handover-host';
 import type { ScheduledTask } from './cowork-scheduled';
 import { consolidateApply, consolidatePlan, mergePrompt, routesOf } from './consolidate';
 import type { ConsolidateRoute, ConsolidateTarget } from './shared/messages';
-import { FileEdit, guardInfo, guardReasons, lastSessionSteps, marketplaceHealth, renameCatalog, renameCommands, renameInSettings, repoOverviewRow } from './repos-overview';
+import { FileEdit, InstallScope, MarketSourceKind, guardInfo, guardReasons, lastSessionSteps, marketplaceAddCommand, marketplaceHealth, marketSourceTarget, pluginCommand, pluginParts, renameCatalog, renameCommands, renameInSettings, repoOverviewRow, uninstallScope } from './repos-overview';
 import { CARDS as BROWSER_CARDS, browserHuntHost } from './browser-hunt-host';
 import { cardSource } from './browser-hunt-draw';
 import type { BrowserCard } from './shared/browser-hunt';
@@ -82,15 +82,20 @@ import {
   setFrontmatterList,
   setPluginEnabled,
   validateName,
+  installsFor,
 } from './harness';
 import { lockMissing } from './skill-lock';
 import { HarnessPanel, PanelHost } from './panel';
+import { ClaudeStatusService } from './claude-status-host';
 import { coworkShown, setCoworkChoice } from './settings';
 import { mentionText, pathText, saveClipboardImage } from './image-paste';
 import { claudeCli, claudeCommand, claudeExecutable, defaultCwd, openTerminal, uniqueTerminalName } from './terminals';
 import { calibratedWeek } from './weekly-limit';
 // usage-history
-import { usageHistory } from './usage-history-host';
+import { readRecentSpend, usageHistory } from './usage-history-host';
+import { readFileOrUndefined } from './claude-status';
+import { LimitsCache, parseUsage, readUsageLimits, withCaps } from './usage-limits';
+import { spawnClaudeLines } from './usage-limits-host';
 import { Account, accountWeek, checkpointFiles, findAccountSession, importTranscript, listAccountSessions, listAccountSessionsAsync, parseAccounts, readSession, renameSession, planRewrites } from './sessions';
 import { STYLE_MODELS, StyleModel, draftStyle, stylePrompt, writeStyleDraft } from './style';
 import { Specialist, fitGeneralFindings } from './findings';
@@ -209,7 +214,7 @@ export function activate(context: vscode.ExtensionContext): void {
   // A synced Cowork plugin is drawn from its mirror folder.
   const pluginDirOf = (asset: Asset) => (asset.kind === 'plugin' ? (asset.scope === COWORK_ID ? asset.dir : pluginDirs(global.root).find(p => p.key === asset.name)?.dir) : undefined);
   // A marketplace's page draws it under `market:<name>`, from the plugins it lists.
-  const marketToDraw = (id: string) => (id.startsWith(MARKET_PREFIX) ? marketplaceHealth(global.root).find(m => m.name === id.slice(MARKET_PREFIX.length)) : undefined);
+  const marketToDraw = (id: string) => (id.startsWith(MARKET_PREFIX) ? marketplaceHealth(global.root, openRepo()).find(m => m.name === id.slice(MARKET_PREFIX.length)) : undefined);
   // A Cowork scheduled task, project, chat or connector is drawn from what its page holds, not from a file of a scope.
   const coworkToDraw = (id: string): CoworkSource | undefined => {
     // An Automation Hunter procedure card is drawn from the card the host keeps.
@@ -243,6 +248,8 @@ export function activate(context: vscode.ExtensionContext): void {
   const assets = () => views.flatMap(v => v.categories.flatMap(c => c.items));
   const find = (id: string): Asset | undefined => assets().find(a => a.id === id) ?? cowork?.categories.flatMap(c => c.items).find(a => a.id === id);
   const samePath = (a: string, b: string) => (process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b);
+  // The repo whose project and local plugin installs count as installed: the first folder open in the window.
+  const openRepo = () => vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
   const assetOfFile = (file: string) => assets().find(a => samePath(a.file, file));
   const lensesChanged = new vscode.EventEmitter<void>();
   const scopeOf = (asset: Asset) => scopes.find(s => s.id === asset.scope) ?? global;
@@ -254,7 +261,7 @@ export function activate(context: vscode.ExtensionContext): void {
     const removed = config.get<string[]>('removedRepos') ?? [];
     const repos = knownRepos([...folders, ...added]).filter(dir => !removed.some(r => samePath(r, dir)));
     const local = (dir: string) => folders.some(f => samePath(f, dir));
-    scopes = [global, ...[...repos.filter(local), ...repos.filter(dir => !local(dir))].map(dir => repoScope(dir))];
+    scopes = [global, ...[...repos.filter(local), ...repos.filter(dir => !local(dir))].map(dir => repoScope(dir, undefined, global.root))];
   };
 
   // security
@@ -352,11 +359,28 @@ export function activate(context: vscode.ExtensionContext): void {
         for (const a of p.categories.find(c => c.kind === 'skill')?.items ?? []) globalSkills.items.push({ ...a, source: 'plugin' });
       globalSkills.items.sort((x, y) => x.name.localeCompare(y.name));
     }
+    // And their slash commands: a plugin made only of commands (code-review) would otherwise show nothing it contains.
+    const globalCommands = views[0].categories.find(c => c.kind === 'command');
+    if (globalCommands) {
+      for (const p of plugins.filter(v => enabledPlugins.has(v.id.slice('plugin:'.length))))
+        for (const a of p.categories.find(c => c.kind === 'command')?.items ?? []) globalCommands.items.push({ ...a, source: 'plugin' });
+      globalCommands.items.sort((x, y) => x.name.localeCompare(y.name));
+    }
+    // And their hooks, which fire in every session like the user's own.
+    const globalHooks = views[0].categories.find(c => c.kind === 'hook');
+    if (globalHooks)
+      for (const p of plugins.filter(v => enabledPlugins.has(v.id.slice('plugin:'.length))))
+        for (const a of p.categories.find(c => c.kind === 'hook')?.items ?? []) globalHooks.items.push({ ...a, source: 'plugin' });
     for (const a of views.flatMap(v => v.categories.find(c => c.kind === 'plugin')?.items ?? [])) if (pluginIsMod(global.root, a.name)) a.description += ' · mod';
+    for (const a of views.flatMap(v => v.categories.find(c => c.kind === 'plugin')?.items ?? [])) {
+      const dir = plugins.find(p => p.id === `plugin:${a.name}`)?.path;
+      const parts = dir ? pluginParts(dir) : undefined;
+      if (parts) a.pluginExtras = { lsp: parts.lsp, outputStyles: parts.outputStyles };
+    }
     tree.setCategories(views[0].categories, views.slice(1));
     HarnessPanel.update();
     // The panel's nav lists the marketplaces: one added, removed or renamed, or a plugin installed from one, reaches it.
-    const markets = JSON.stringify(marketplaceHealth(global.root));
+    const markets = JSON.stringify(marketplaceHealth(global.root, openRepo()));
     if (markets !== postedMarkets) {
       postedMarkets = markets;
       HarnessPanel.post({ type: 'marketplaces', list: JSON.parse(markets) });
@@ -459,11 +483,43 @@ export function activate(context: vscode.ExtensionContext): void {
     return scope ? findAccountSession(scope.base, accounts(), sessionId) : undefined;
   };
 
+  // claude status: checked on activation and every 6 hours; a new check updates the nav badge and the open page
+  const claudeStatus = new ClaudeStatusService(context, {
+    ask: (title, sub, facts, action) => HarnessPanel.ask({ glyph: 'cloud-download', title, sub, facts, action }),
+    showPage: () => HarnessPanel.showPage(context, host, { page: 'claude-status' })
+  });
+  context.subscriptions.push(
+    claudeStatus,
+    claudeStatus.onDidChange(status => {
+      HarnessPanel.update();
+      HarnessPanel.post({ type: 'claudeStatus', status });
+    })
+  );
+  // A few seconds after activation, so the first check does not compete with reading the harness.
+  const claudeStatusStart = setTimeout(() => claudeStatus.start(), 5000);
+  context.subscriptions.push({ dispose: () => clearTimeout(claudeStatusStart) });
+
+  // usage limits: asked of the claude CLI itself, which uses its own sign-in; the harness reads no credentials
+  // With an API key, spend from this machine's transcripts is measured against the USD caps in the settings.
+  const usageLimits = new LimitsCache(async () => {
+    const caps = vscode.workspace.getConfiguration('claudeHarness.apiCaps');
+    const account = accounts().find(a => a.root === global.root) ?? accounts()[0];
+    // CLAUDE_HARNESS_USAGE_LIMITS names a JSON file holding a get_usage response, for the UI tests and screenshots.
+    const fake = process.env.CLAUDE_HARNESS_USAGE_LIMITS;
+    const read = fake ? parseUsage(JSON.parse(readFileOrUndefined(fake) ?? 'null'), Date.now()) : await readUsageLimits(spawnClaudeLines);
+    return withCaps(
+      read,
+      { fiveHour: caps.get<number>('fiveHour'), sevenDay: caps.get<number>('sevenDay'), thirtyDay: caps.get<number>('thirtyDay'),month: caps.get<number>('month') },
+      () => (account ? readRecentSpend(account) : Promise.resolve([]))
+    );
+  });
+
   const host: PanelHost = {
     views: () => views,
     cowork: () => cowork,
     find,
     refresh,
+    claudeStatus,
     refreshSoon,
     checks: () => Object.fromEntries(repoViews().map(v => [v.id, constitution.summary(v.path)])),
     standard: () =>
@@ -495,7 +551,7 @@ export function activate(context: vscode.ExtensionContext): void {
       const base = scope.id === global.id ? repoViews().find(v => v.local)?.path : scope.base;
       return { ...ruleInfo(asset, base ?? '', rosterFor(base), provider?.ownerPattern), base: base ?? '' };
     },
-    marketplaces: () => marketplaceHealth(global.root),
+    marketplaces: () => marketplaceHealth(global.root, openRepo()),
     initForm: async dir => {
       const { provider: p, error } = await constitution.tools();
       return {
@@ -543,6 +599,7 @@ export function activate(context: vscode.ExtensionContext): void {
     weekly: () => Promise.all(accounts().map(a => calibratedWeek(a))),
     // usage-history
     usageHistory: () => usageHistory(accounts()),
+    usageLimits: force => usageLimits.get(force),
     coworkSessions: () => fetchCloudSessions(global.root),
     scheduled: async () => {
       const list = await fetchScheduled(global.root);
@@ -1130,7 +1187,7 @@ export function activate(context: vscode.ExtensionContext): void {
   const syncPluginCommand = async (arg: unknown) => {
     const panel = arg && typeof arg === 'object' ? (arg as { plugin?: string }) : undefined;
     const key = panel?.plugin ?? (typeof arg === 'string' ? arg : syncAsset(arg)?.name);
-    const market = marketplaceHealth(global.root).find(m => m.plugins.some(p => p.key === key));
+    const market = marketplaceHealth(global.root, openRepo()).find(m => m.plugins.some(p => p.key === key));
     const plugin = market?.plugins.find(p => p.key === key);
     if (!key || !market || !plugin) return void vscode.window.showInformationMessage(`${key ?? 'That plugin'} is not in a registered marketplace.`);
     if (!plugin.ahead) return void vscode.window.showInformationMessage(`${plugin.name} is current: its marketplace source is not ahead of the installed ${plugin.installed ?? 'copy'}.`);
@@ -1139,7 +1196,7 @@ export function activate(context: vscode.ExtensionContext): void {
     try {
       await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `Syncing ${plugin.name} from ${market.name}` }, () => updatePluginFromMarket(key, market.name, plugin.source, global.root));
       refresh();
-      HarnessPanel.post({ type: 'marketplaces', list: marketplaceHealth(global.root) });
+      HarnessPanel.post({ type: 'marketplaces', list: marketplaceHealth(global.root, openRepo()) });
       void vscode.window.showInformationMessage(`${plugin.name} is now ${plugin.source}. Restart Claude Code sessions to use it.`);
     } catch (e) {
       void vscode.window.showErrorMessage((e as Error).message);
@@ -1149,7 +1206,7 @@ export function activate(context: vscode.ExtensionContext): void {
   /** Every plugin of a marketplace whose source is ahead, after one card that lists them: the marketplace is refreshed once, then each plugin updated. */
   const syncMarketplaceCommand = async (arg: unknown) => {
     const name = arg && typeof arg === 'object' ? (arg as { market?: string }).market : typeof arg === 'string' ? arg : undefined;
-    const market = marketplaceHealth(global.root).find(m => m.name === name);
+    const market = marketplaceHealth(global.root, openRepo()).find(m => m.name === name);
     if (!market) return void vscode.window.showInformationMessage(`${name ?? 'That marketplace'} is not a registered marketplace.`);
     const ahead = market.plugins.filter(p => p.ahead);
     if (!ahead.length) return void vscode.window.showInformationMessage(`Every plugin of ${market.name} is current.`);
@@ -1166,7 +1223,7 @@ export function activate(context: vscode.ExtensionContext): void {
         updateMarketPlugins(market.name, ahead.map(p => ({ key: p.key, want: p.source })), global.root, undefined, (key, done) => progress.report({ message: `${key.split('@')[0]} (${done + 1} of ${ahead.length})`, increment: 100 / ahead.length }))
       );
       refresh();
-      HarnessPanel.post({ type: 'marketplaces', list: marketplaceHealth(global.root) });
+      HarnessPanel.post({ type: 'marketplaces', list: marketplaceHealth(global.root, openRepo()) });
       if (!result.failed.length) void vscode.window.showInformationMessage(`Synced ${count} from ${market.name}. Restart Claude Code sessions to use them.`);
       else void vscode.window.showErrorMessage(`Synced ${result.synced.length} of ${ahead.length} from ${market.name}. ${result.failed.map(f => f.error).join(' ')}`);
     } catch (e) {
@@ -1379,6 +1436,7 @@ export function activate(context: vscode.ExtensionContext): void {
         refresh();
       }
       if (e.affectsConfiguration('claudeHarness.lists')) HarnessPanel.update();
+      if (e.affectsConfiguration('claudeHarness.apiCaps')) usageLimits.clear();
       if (e.affectsConfiguration('claudeHarness.cowork.show')) {
         setCoworkShown();
         HarnessPanel.update();
@@ -1414,6 +1472,8 @@ export function activate(context: vscode.ExtensionContext): void {
       else vscode.window.showWarningMessage('Open a Claude terminal first, then add files to its context.');
     }),
     vscode.commands.registerCommand('claudeHarness.open', (id?: string) => HarnessPanel.show(context, host, typeof id === 'string' ? id : undefined)),
+    vscode.commands.registerCommand('claudeHarness.showClaudeStatus', () => HarnessPanel.showPage(context, host, { page: 'claude-status' })),
+    vscode.commands.registerCommand('claudeHarness.updateClaude', () => claudeStatus.update()),
     vscode.commands.registerCommand('claudeHarness.addRepo', async () => {
       const picked = await vscode.window.showOpenDialog({
         canSelectFolders: true,
@@ -1628,19 +1688,32 @@ export function activate(context: vscode.ExtensionContext): void {
     }),
 
     vscode.commands.registerCommand('claudeHarness.installPlugin', async (arg?: unknown) => {
-      const installed = new Set(views.flatMap(v => v.categories.find(c => c.kind === 'plugin')?.items ?? []).map(a => a.name));
-      const items = marketplacePlugins(global.root)
-        .sort((a, b) => a.key.localeCompare(b.key))
-        .map(p => ({ label: p.key, description: installed.has(p.key) ? 'installed' : '', detail: p.description }));
-      if (!items.length) {
-        void vscode.window.showInformationMessage('No marketplace catalog found. Add one with claude plugin marketplace add first.');
-        return;
+      // From a marketplace row the plugin is given, and only the scope is asked.
+      const given = arg && typeof arg === 'object' && 'plugin' in arg ? (arg as { plugin?: string }).plugin : undefined;
+      let key = given;
+      if (!key) {
+        const installed = new Set(views.flatMap(v => v.categories.find(c => c.kind === 'plugin')?.items ?? []).map(a => a.name));
+        const items = marketplacePlugins(global.root)
+          .sort((a, b) => a.key.localeCompare(b.key))
+          .map(p => ({ label: p.key, description: installed.has(p.key) ? 'installed' : '', detail: p.description }));
+        if (!items.length) {
+          void vscode.window.showInformationMessage('No marketplace catalog found. Add one with claude plugin marketplace add first.');
+          return;
+        }
+        key = (await vscode.window.showQuickPick(items, { title: 'Install a plugin', matchOnDescription: true, matchOnDetail: true }))?.label;
       }
-      const plugin = await vscode.window.showQuickPick(items, { title: 'Install a plugin', matchOnDescription: true, matchOnDetail: true });
-      if (!plugin) return;
-      const scope = await pickScope(arg, `Install ${plugin.label} for`, 'You, in every folder');
-      if (!scope) return;
-      terminal(`Install ${plugin.label}`, cwdOf(scope), claudeCli(`plugin install ${plugin.label} --scope ${scope.id === global.id ? 'user' : 'project'}`));
+      if (!key) return;
+      const repos = scopes.filter(s => s.id !== global.id);
+      const choices: (vscode.QuickPickItem & { scope: HarnessScope; flag: InstallScope })[] = [
+        { label: '$(globe) You, in every folder', description: 'user', scope: global, flag: 'user' },
+        ...repos.flatMap(s => [
+          { label: `$(repo) ${s.label}`, description: 'project · shared with the repo', detail: s.base, scope: s, flag: 'project' as InstallScope },
+          { label: `$(lock) ${s.label}`, description: 'local · only you, in this repo', detail: s.base, scope: s, flag: 'local' as InstallScope },
+        ]),
+      ];
+      const picked = await vscode.window.showQuickPick(choices, { title: `Install ${key} for`, matchOnDescription: true, matchOnDetail: true });
+      if (!picked) return;
+      terminal(`Install ${key}`, cwdOf(picked.scope), claudeCli(pluginCommand('install', key, picked.flag)));
     }),
 
     vscode.commands.registerCommand('claudeHarness.uninstallPlugin', async (arg?: unknown) => {
@@ -1651,14 +1724,17 @@ export function activate(context: vscode.ExtensionContext): void {
       }
       if (!asset) return;
       const scope = scopeOf(asset);
-      const where = scope.id === global.id ? 'your user scope' : scope.label;
+      const inRepo = scope.id !== global.id;
+      // The install's own scope: a local install is removed with --scope local, not project.
+      const flag = uninstallScope(inRepo ? installsFor(global.root, asset.name, scope.base).filter(e => (e.scope ?? 'user') !== 'user') : [], inRepo);
+      const where = inRepo ? `${scope.label} (${flag})` : 'your user scope';
       const sureUninstall = await askFirst(
         arg,
         { key: 'uninstall', title: `Uninstall ${asset.name} from ${where}?`, sub: 'Runs claude plugin uninstall in a terminal', facts: [`Removes the plugin from ${where}.`], action: 'Uninstall' },
         () => vscode.window.showWarningMessage(`Uninstall ${asset.name} from ${where}?`, { modal: true }, 'Uninstall')
       );
       if (!sureUninstall) return;
-      terminal(`Uninstall ${asset.name}`, cwdOf(scope), claudeCli(`plugin uninstall ${asset.name} --scope ${scope.id === global.id ? 'user' : 'project'}`));
+      terminal(`Uninstall ${asset.name}`, cwdOf(scope), claudeCli(pluginCommand('uninstall', asset.name, flag)));
     }),
 
     vscode.commands.registerCommand('claudeHarness.installCommandLine', () => installCommandLine(context)),
@@ -1988,8 +2064,64 @@ export function activate(context: vscode.ExtensionContext): void {
       if (route) await consolidateRun(asset, target, route);
     }),
 
+    vscode.commands.registerCommand('claudeHarness.addMarketplace', async () => {
+      const kinds: (vscode.QuickPickItem & { source: MarketSourceKind })[] = [
+        { label: '$(github) GitHub', description: 'owner/repo', source: 'github' },
+        { label: '$(git-branch) Git URL', description: 'https://... or git@...', source: 'git' },
+        { label: '$(folder) Local folder', description: 'a folder with .claude-plugin/marketplace.json', source: 'folder' },
+      ];
+      const kind = (await vscode.window.showQuickPick(kinds, { title: 'Add a marketplace from' }))?.source;
+      if (!kind) return;
+      const value =
+        kind === 'folder'
+          ? (await vscode.window.showOpenDialog({ canSelectFolders: true, canSelectFiles: false, canSelectMany: false, title: 'Marketplace folder', openLabel: 'Add marketplace' }))?.[0]?.fsPath
+          : await vscode.window.showInputBox({
+              title: 'Add a marketplace',
+              prompt: kind === 'github' ? 'The GitHub repository, as owner/repo' : 'The git URL of the marketplace repository',
+              placeHolder: kind === 'github' ? 'owner/repo' : 'https://example.com/team/marketplace.git',
+              validateInput: v => (kind === 'github' && v.trim() && !/^[\w.-]+\/[\w.-]+$/.test(v.trim()) ? 'Write it as owner/repo.' : undefined),
+            });
+      const args = marketplaceAddCommand(kind, value);
+      if (!args) return;
+      terminal('Add marketplace', os.homedir(), claudeCli(args));
+    }),
+
+    // The webview names the marketplace; the host builds the target from known_marketplaces.json, so no page can open an arbitrary URL.
+    vscode.commands.registerCommand('claudeHarness.openMarketplaceSource', async (arg?: unknown) => {
+      const name = typeof arg === 'string' ? arg : arg && typeof arg === 'object' && 'market' in arg ? (arg as { market?: string }).market : undefined;
+      const market = marketplaceHealth(global.root, openRepo()).find(m => m.name === name);
+      const target = market ? marketSourceTarget(market) : undefined;
+      if (!target) return;
+      if ('url' in target) await vscode.env.openExternal(vscode.Uri.parse(target.url));
+      else await vscode.commands.executeCommand('revealFileInOS', vscode.Uri.file(target.folder));
+    }),
+
+    vscode.commands.registerCommand('claudeHarness.removeMarketplace', async (arg?: unknown) => {
+      const markets = marketplaceHealth(global.root, openRepo());
+      const name = typeof arg === 'string' ? arg : arg && typeof arg === 'object' && 'market' in arg ? (arg as { market?: string }).market : undefined;
+      const market = markets.find(m => m.name === name) ?? (await vscode.window.showQuickPick(markets.map(m => ({ label: m.name, description: `${m.kind} · ${m.source}`, m })), { title: 'Remove which marketplace?' }))?.m;
+      if (!market) return;
+      const installed = market.plugins.filter(p => p.installed).map(p => p.key);
+      const sure = await askFirst(
+        arg,
+        {
+          key: `removeMarketplace:${market.name}`,
+          title: `Remove the marketplace ${market.name}?`,
+          sub: 'Runs claude plugin marketplace remove in a terminal',
+          facts: [
+            installed.length ? `These installed plugins are left without a marketplace: ${installed.join(', ')}.` : 'No plugin from it is installed here.',
+            'Claude Code decides what happens to them; the panel uninstalls nothing.',
+          ],
+          action: 'Remove',
+        },
+        () => vscode.window.showWarningMessage(`Remove the marketplace ${market.name}?`, { modal: true, detail: installed.length ? `Installed plugins left without a marketplace: ${installed.join(', ')}` : undefined }, 'Remove')
+      );
+      if (!sure) return;
+      terminal(`Remove marketplace ${market.name}`, os.homedir(), claudeCli(`plugin marketplace remove ${market.name}`));
+    }),
+
     vscode.commands.registerCommand('claudeHarness.renameMarketplace', async (arg?: unknown) => {
-      const markets = marketplaceHealth(global.root);
+      const markets = marketplaceHealth(global.root, openRepo());
       const market =
         markets.find(m => m.name === arg) ??
         (await vscode.window.showQuickPick(markets.map(m => ({ label: m.name, description: `${m.kind} · ${m.source}`, m })), { title: 'Rename which marketplace?' }))?.m;
