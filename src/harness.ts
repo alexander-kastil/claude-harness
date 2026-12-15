@@ -2,7 +2,7 @@ import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { applyEdits, modify, parse as parseJsonc } from 'jsonc-parser';
+import { applyEdits, modify, parse as parseJsonc, parseTree, type ParseError } from 'jsonc-parser';
 import { isSeq, parse as parseYaml, parseDocument, stringify as stringifyYaml, YAMLSeq } from 'yaml';
 import { SkillOrigin, originsOf } from './skill-lock';
 import { specIssues } from './skill-spec';
@@ -100,6 +100,8 @@ export interface Asset {
   origin?: SkillOrigin;
   /** Cowork items: who provides it (the marketplace of a synced plugin, the source of a synced skill). */
   owner?: string;
+  /** Output styles: whether the settings file of its scope names it as `outputStyle`. */
+  active?: boolean;
   /** A skill pulled from Cowork: the synced folder it was copied from and whether the copy still matches it. */
   coworkOrigin?: { item: string; from: string; state: 'same' | 'differs' | 'gone' };
   /** Names the body mentions as code spans or slash commands, and the agents and skills its frontmatter names. */
@@ -807,7 +809,8 @@ export function scan(scope: HarnessScope): Category[] {
   items.set('rule', markdownAssets(scope, path.join(root, 'rules'), 'rule', true, stripMd));
   items.set('agent', markdownAssets(scope, path.join(root, 'agents'), 'agent', false, stripMd));
   items.set('command', markdownAssets(scope, path.join(root, 'commands'), 'command', true, rel => stripMd(rel).replace(/\//g, ':')));
-  items.set('outputStyle', markdownAssets(scope, path.join(root, 'output-styles'), 'outputStyle', false, stripMd));
+  const activeStyle = readJson(outputStyleSettings(scope)).outputStyle;
+  items.set('outputStyle', markdownAssets(scope, path.join(root, 'output-styles'), 'outputStyle', false, stripMd).map(a => ({ ...a, active: typeof activeStyle === 'string' && activeStyle === styleName(a.file) })));
 
   items.set('skill', skillAssets(scope, path.join(root, 'skills')));
 
@@ -924,6 +927,50 @@ export function scan(scope: HarnessScope): Category[] {
   }
 
   return KINDS.map(k => ({ ...k, items: items.get(k.kind)!.sort((a, b) => a.name.localeCompare(b.name)) }));
+}
+
+/** The name Claude Code knows an output style by: its frontmatter `name`, else the file name without `.md`. */
+export function styleName(file: string): string {
+  const name = readMarkdown(file).data.name;
+  return typeof name === 'string' && name.trim() ? name.trim() : path.basename(file).replace(/\.md$/i, '');
+}
+
+/** The settings file that activating an output style of this scope writes: the user's settings for the global scope, the local (uncommitted) settings for a repo. */
+export function outputStyleSettings(scope: HarnessScope): string {
+  return path.join(scope.root, scope.id === 'global' ? 'settings.json' : 'settings.local.json');
+}
+
+/** Sets `outputStyle` in the file, or removes it when `name` is undefined. Keeps the rest of the file; never writes over a file that does not parse. */
+export function setOutputStyle(file: string, name: string | undefined): void {
+  const exists = fs.existsSync(file);
+  const text = exists ? readText(file) : '{}';
+  const errors: ParseError[] = [];
+  const value = parseJsonc(text, errors, { allowTrailingComma: true });
+  if (errors.length || !value || typeof value !== 'object' || Array.isArray(value)) throw new Error(`${file} is not valid JSON; it was left unchanged.`);
+  if (!exists && name === undefined) return;
+  // jsonc-parser formats from the start of the line where an edit begins, which would reflow the property before it.
+  // So a new key goes first, and a removed key takes its own line with it, unformatted.
+  const lineOf = name === undefined ? ownLine(text) : undefined;
+  if (lineOf) {
+    fs.writeFileSync(file, text.slice(0, lineOf[0]) + text.slice(lineOf[1]), 'utf8');
+    return;
+  }
+  const edits = modify(text, ['outputStyle'], name, name === undefined ? {} : { formattingOptions: { insertSpaces: true, tabSize: 2, eol: eolOf(text) }, getInsertionIndex: () => 0 });
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, applyEdits(text, edits), 'utf8');
+}
+
+/** The span of the lines that hold only the top-level `outputStyle` property and its comma, when it is not the last property. */
+function ownLine(text: string): [number, number] | undefined {
+  const props = parseTree(text)?.children ?? [];
+  const i = props.findIndex(p => p.children?.[0]?.value === 'outputStyle');
+  if (i < 0 || i === props.length - 1) return undefined;
+  const start = text.lastIndexOf('\n', props[i].offset - 1) + 1;
+  if (text.slice(start, props[i].offset).trim()) return undefined;
+  const comma = text.indexOf(',', props[i].offset + props[i].length);
+  const nl = text.indexOf('\n', comma);
+  if (comma < 0 || nl < 0 || text.slice(comma + 1, nl).trim()) return undefined;
+  return [start, nl + 1];
 }
 
 export function setPluginEnabled(scope: HarnessScope, key: string, value: boolean): void {

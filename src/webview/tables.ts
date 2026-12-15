@@ -132,8 +132,8 @@ export const pluginSwitch = a =>
 
 // Only numbers are right-aligned; every other fact is a short left-aligned token with its details in the hover card.
 const SOURCE_HEADS = new Set(['Source', 'Origin', 'Marketplace', 'Scope']);
-const STATE_HEADS = new Set(['Status', 'Sync']);
-const CENTER_HEADS = new Set(['Status', 'Sync', 'Version', 'Enabled', 'Installed', 'Latest']);
+const STATE_HEADS = new Set(['Status', 'Sync', 'Active']);
+const CENTER_HEADS = new Set(['Status', 'Sync', 'Version', 'Enabled', 'Installed', 'Latest', 'Active']);
 const NUMERIC = new Set(['Files', 'Desc', 'Cost', 'Used', 'Changed', 'Keys']);
 
 // A fact column: [header, width in px, value, optional hover text, optional tone, optional control that replaces the text].

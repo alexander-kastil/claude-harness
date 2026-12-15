@@ -488,6 +488,12 @@
         "icon": "$(circle-large-outline)"
       },
       {
+        "command": "claudeHarness.toggleOutputStyle",
+        "title": "Activate / Deactivate Output Style",
+        "category": "Claude Harness",
+        "icon": "$(paintcan)"
+      },
+      {
         "command": "claudeHarness.addMcp",
         "title": "Add MCP Server...",
         "category": "Claude Harness",
@@ -937,6 +943,10 @@
         },
         {
           "command": "claudeHarness.togglePlugin",
+          "when": "false"
+        },
+        {
+          "command": "claudeHarness.toggleOutputStyle",
           "when": "false"
         },
         {

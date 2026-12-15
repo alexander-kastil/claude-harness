@@ -422,7 +422,7 @@ onMessage(m => {
     // A refresh's copy of the element that was open when it began never replaces the one a click has opened since.
     if (m.external && state.detail && m.detail && m.detail.asset.id !== state.detail.asset.id) return;
     // The settings form changes without the file: a schema update or a refused write still redraws the page.
-    if (m.external && m.detail && state.detail && snapshot(m.detail) === snapshot(state.detail) && m.detail.asset.enabled === state.detail.asset.enabled && JSON.stringify(m.detail.form) === JSON.stringify(state.detail.form)) return;
+    if (m.external && m.detail && state.detail && snapshot(m.detail) === snapshot(state.detail) && m.detail.asset.enabled === state.detail.asset.enabled && m.detail.asset.active === state.detail.asset.active && JSON.stringify(m.detail.form) === JSON.stringify(state.detail.form)) return;
     const before = state.detail && state.detail.asset.id;
     state.detail = m.detail;
     // A save, or another element than the one on screen, lands in View.

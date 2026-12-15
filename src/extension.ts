@@ -82,6 +82,9 @@ import {
   ScopeView,
   setFrontmatterList,
   setPluginEnabled,
+  setOutputStyle,
+  outputStyleSettings,
+  styleName,
   validateName,
   installsFor,
 } from './harness';
@@ -1823,6 +1826,10 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand('claudeHarness.togglePlugin', (arg?: unknown) => {
       const asset = assetOf(arg);
       if (asset?.kind === 'plugin') run(() => setPluginEnabled(scopeOf(asset), asset.name, !asset.enabled));
+    }),
+    vscode.commands.registerCommand('claudeHarness.toggleOutputStyle', (arg?: unknown) => {
+      const asset = assetOf(arg);
+      if (asset?.kind === 'outputStyle') run(() => setOutputStyle(outputStyleSettings(scopeOf(asset)), asset.active ? undefined : styleName(asset.file)));
     }),
 
     constitution,

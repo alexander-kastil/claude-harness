@@ -2818,3 +2818,51 @@ test('the Claude Harness status bar item closes the active panel, opens a closed
   await s.mouse('.sidebar button', 'Overview');
   await s.waitFor(D => D.querySelector('.overview-tabs'));
 });
+
+test('Activate writes outputStyle to the repo local settings, the row and detail show Active, and an outside edit updates both', T, async () => {
+  const repo = s.fixture.repoDirs['shop-api'];
+  const style = path.join(repo, '.claude', 'output-styles', 'shop-voice.md');
+  const local = path.join(repo, '.claude', 'settings.local.json');
+  const shared = path.join(repo, '.claude', 'settings.json');
+  const sharedBefore = fs.existsSync(shared) ? fs.readFileSync(shared, 'utf8') : undefined;
+  const userBefore = read('settings.json');
+  const localBefore = fs.existsSync(local) ? fs.readFileSync(local, 'utf8') : undefined;
+  fs.mkdirSync(path.dirname(style), { recursive: true });
+  fs.writeFileSync(style, '---\nname: shop-voice\ndescription: Shop tone\n---\nShort.\n');
+  const activeIn = () => s.ev(D => [...D.querySelectorAll('.main [role=row]')].filter(r => /active/.test(r.textContent)).map(r => r.textContent));
+  const rowTexts = () => s.ev(D => [...D.querySelectorAll('.main [role=row]')].map(r => r.textContent));
+  try {
+    // The new style is set-up, not under test: Refresh reads it in without waiting for the watcher.
+    for (let i = 0; ; i++) {
+      await s.mouse('.sidebar-head [aria-label="Refresh"]', '');
+      await tile('Output Styles');
+      if ((await rowTexts()).some(t => t.startsWith('shop-voice'))) break;
+      if (i === 4) assert.fail(`shop-voice is listed: ${JSON.stringify(await rowTexts())}`);
+      await sleep(2000);
+    }
+    await openRow('Output Styles', 'shop-voice');
+    await s.mouse('.main .dh-acts button[aria-label="Activate"]', '');
+    await s.waitFor(D => !!D.querySelector('.main .dh-acts button[aria-label="Deactivate"]'));
+    assert.equal(JSON.parse(fs.readFileSync(local, 'utf8')).outputStyle, 'shop-voice');
+    assert.equal(fs.existsSync(shared) ? fs.readFileSync(shared, 'utf8') : undefined, sharedBefore, 'the shared repo settings are untouched');
+    assert.equal(read('settings.json'), userBefore, 'the user settings are untouched');
+    assert.match(await text(), /next session/, 'the muted next-session line');
+    await tile('Output Styles');
+    const rows = await s.waitFor(D => { const r = [...D.querySelectorAll('.main [role=row]')].filter(r => /active/.test(r.textContent)); return r.length && r.map(x => x.textContent); });
+    assert.equal(rows.length, 1, 'only one row is Active');
+    assert.match(rows[0], /shop-voice/);
+    await openRow('Output Styles', 'shop-voice');
+    await s.mouse('.main .dh-acts button[aria-label="Deactivate"]', '');
+    await s.waitFor(D => !!D.querySelector('.main .dh-acts button[aria-label="Activate"]'));
+    assert.equal(JSON.parse(fs.readFileSync(local, 'utf8')).outputStyle, undefined, 'Deactivate removed the key');
+    // An edit outside the panel shows up without a reload.
+    await tile('Output Styles');
+    fs.writeFileSync(local, JSON.stringify({ ...JSON.parse(fs.readFileSync(local, 'utf8')), outputStyle: 'shop-voice' }, null, 2));
+    await s.waitFor(D => [...D.querySelectorAll('.main [role=row]')].some(r => /shop-voice/.test(r.textContent) && /active/.test(r.textContent)));
+    assert.equal((await activeIn()).length, 1);
+  } finally {
+    fs.rmSync(style, { force: true });
+    if (localBefore === undefined) fs.rmSync(local, { force: true });
+    else fs.writeFileSync(local, localBefore);
+  }
+});

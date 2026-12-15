@@ -10,7 +10,7 @@ import { agentColorClass, app, command, editable, kindLabel, labelOf, mcpFailed,
 import { linkBtn, mcpConfigActions, renderRuleInfo } from './detail';
 import { distNotice, updateBanner } from './dist';
 import { askDrawing, drawingFigure } from './drawing';
-import { aiGroup, cmd, cmdBox, el, fmtAgo, icon, plural } from './dom';
+import { aiGroup, cmd, cmdBox, el, fmtAgo, icon, plural, stateTag } from './dom';
 import { hideHover, placeCard } from './hover';
 import { mcpStatusWord } from './kind-page';
 import { renderMain } from './main';
@@ -546,6 +546,7 @@ function kpisFor(a: Asset, draft: Draft, description: string, mentions: Entry[],
       connections,
     ],
     outputStyle: [
+      fact('Settings', a.active ? stateTag('Active', 'ok', 'Active') : 'Not active', 'paintcan', undefined, '', state.styleNote === a.id ? 'applies from the next session' : a.active ? 'outputStyle names this style' : 'outputStyle names another style or none'),
       fact('Size', fmtTokens(tokens(body)), 'symbol-ruler', undefined, '', 'tokens, replacing the default style'),
       fact('Coding instructions', fieldOf(draft, 'keep-coding-instructions') === true ? 'Kept' : 'Replaced', 'code', undefined, '', 'of the default system prompt'),
       connections,

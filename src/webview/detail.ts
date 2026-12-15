@@ -410,6 +410,9 @@ function pathActions(d, dirty) {
       ? confirmAt(pathBtn('git-merge', 'Consolidate', 'Consolidate\nBring this repo copy up to Global or the plugin it comes from, then retire the repo copy.', () => (hideHover(), vscode.postMessage({ type: 'consolidateAsset', id: a.id }))), 'consolidate')
       : null,
     a.kind === 'plugin' && a.scope !== 'cowork' ? pathBtn(a.enabled ? 'circle-slash' : 'check', a.enabled ? 'Disable' : 'Enable', a.enabled ? 'Disable\nTurn the plugin off for your user: none of its skills, agents or servers load.' : 'Enable\nTurn the plugin on for your user: its skills, agents and servers load in every session.', () => command('togglePlugin', { id: a.id })) : null,
+    a.kind === 'outputStyle' && (a.scope === 'global' || a.scope.startsWith('repo:'))
+      ? pathBtn(a.active ? 'circle-slash' : 'check', a.active ? 'Deactivate' : 'Activate', a.active ? 'Deactivate\nRemove outputStyle from the settings of this scope. Applies from the next session.' : `Activate\nSet outputStyle to this style in ${a.scope === 'global' ? '~/.claude/settings.json' : '.claude/settings.local.json'}. Applies from the next session.`, () => ((state.styleNote = a.id), command('toggleOutputStyle', { id: a.id })))
+      : null,
     a.kind === 'plugin' && a.scope !== 'cowork' ? confirmAt(pathBtn('trash', 'Uninstall', 'Uninstall plugin\nRemove the plugin from Claude Code.', () => command('uninstallPlugin', { id: a.id })), 'panel', 'uninstall') : null,
     canRename || (a.kind === 'mcp' && a.file && a.jsonPath && !readOnly(a)) ? confirmAt(pathBtn('trash', 'Delete', 'Delete\nRemove this element.', () => command('delete', { id: a.id })), 'panel', 'delete') : null,
     editable() && (dirty || state.detailMode === 'edit')
