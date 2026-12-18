@@ -2,11 +2,10 @@
 // The overview page.
 import { repoContext } from './context';
 import { bylineNodes } from './byline';
-import { kindLabel, labelOf, matches, persist, select, showRepo, state, total, vscode } from './core';
-import { el, fmtAgo, fmtDate, fmtDur, highlight, icon, logo, plural, pressable, stateTag, tag } from './dom';
+import { labelOf, matches, persist, select, showRepo, state, total, vscode } from './core';
+import { el, fmtAgo, fmtDate, fmtDur, highlight, icon, logo, plural, pressable, stateTag } from './dom';
 import { hideHover } from './hover';
 import { huntButton } from './hunt';
-import { securityButton } from './security';
 import { showKindPage } from './kind-page';
 import { tabBar } from './repo-page';
 import { fmtUsd } from './session-page';
@@ -19,7 +18,6 @@ import { remoteTag } from './remote';
 const DAY = 86400000;
 // The lists show as many rows as the panel's height holds, never fewer than this, never more than the cap.
 const LAST_SESSIONS = 10;
-const RECENT_CHANGED = 12;
 const LIST_CAP = 100;
 
 // Hides the rows of a list that would end below the bottom of the page body; the lists already hold every row.
@@ -124,10 +122,6 @@ export function renderOverview() {
   const repos = others.filter(v => v.id !== 'cowork');
   const categories = global ? global.categories : [];
   const all = state.views.flatMap(v => v.categories.flatMap(c => c.items.map(a => Object.assign({ icon: c.icon, scopeLabel: v.label }, a))));
-  const recent = all
-    .filter(a => ['memory', 'rule', 'agent', 'skill', 'command', 'outputStyle', 'workflow'].includes(a.kind))
-    .sort((a, b) => b.mtime - a.mtime)
-    .slice(0, LIST_CAP);
   askSessions(repos);
   const results = el('div', { className: 'recent' });
   const sessionResults = el('div', { className: 'recent' });
@@ -213,31 +207,14 @@ export function renderOverview() {
   let body;
   const fit = () => {
     fitRows(body, lastBox, '.at-row:not(.at-head)', LAST_SESSIONS);
-    fitRows(body, changedBox, '.at-row:not(.at-head)', RECENT_CHANGED);
   };
-  const changedBox = el(
-    'div',
-    { className: 'recent overview-list' },
-    el('div', { className: 'group-label' }, 'Recently changed'),
-    gridTable(
-      [
-        { head: 'Name', track: 'minmax(100px, 2fr)', cls: 'at-name', cell: a => [icon(a.icon), el('span', { className: 'at-label' }, a.name)], title: a => a.name },
-        { head: 'Type', track: 'minmax(0, 1fr)', muted: true, wide: true, cell: a => kindLabel(a.kind) },
-        { head: 'Scope', track: 'minmax(72px, 1fr)', muted: true, cell: a => tag(a.scopeLabel) },
-        { head: 'Changed', track: '120px', num: true, cell: a => fmtDate(a.mtime) },
-      ],
-      recent.map(a => Object.assign({ open: () => select(a.id) }, a)),
-      'Recently changed'
-    )
-  );
   // The three lists sit behind tabs under the search; the tab picked last is kept in the panel state.
   const tabs = [
     ['sessions', 'Last sessions', 'history', 'The newest sessions over all repositories.'],
     ...(repos.length ? [['repos', 'Repositories', 'repo', 'Every repository: its assets, its last 7 days and its last session.', repos.length]] : []),
-    ['changed', 'Recently changed', 'edit', 'The harness assets edited last, over every scope.'],
   ];
   const tabsBox = el('div', { className: 'overview-tabs' });
-  const boxes = { sessions: lastBox, repos: reposBox, changed: changedBox };
+  const boxes = { sessions: lastBox, repos: reposBox };
   let current = 'sessions';
   // While a search is active its results take the place of the active tab's list.
   const syncLists = () => {
@@ -251,8 +228,7 @@ export function renderOverview() {
       hideHover();
       showTab(again);
     };
-    // security
-    tabsBox.replaceChildren(tabBar(tabs, tab, pick, 'Overview lists'), securityButton(), huntButton());
+    tabsBox.replaceChildren(tabBar(tabs, tab, pick, 'Overview lists'), huntButton());
     current = tab;
     syncLists();
     fit();
@@ -311,8 +287,7 @@ export function renderOverview() {
       results,
       sessionResults,
       lastBox,
-      reposBox,
-      changedBox
+      reposBox
     ))
   );
   // The lists follow the panel's height: a resize shows more or fewer rows.

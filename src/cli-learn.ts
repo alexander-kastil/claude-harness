@@ -2,7 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { Args, Io, Stop, emit, headline, one, table } from './cli-core';
 
-// `time`: the repo's time ledger by day; `lessons`: the entries of the repo's tasks/lessons.md.
+// `time`: the repo's time ledger by day; `lessons`: the entries of the repo's .tasks/lessons.md.
 
 const DAY = 86400000;
 const WORK_CELL = 90;
@@ -119,7 +119,7 @@ function lessonEntries(file: string): Entry[] {
 
 export async function lessonsCommand(a: Args, io: Io): Promise<number> {
   const repo = path.resolve(one(a, 'repo') ?? process.cwd());
-  const file = path.join(repo, 'tasks', 'lessons.md');
+  const file = path.join(repo, '.tasks', 'lessons.md');
   if (!fs.existsSync(file)) throw new Stop(`No lessons file at ${file}.`, 1);
   const find = one(a, 'find');
   const needle = find?.toLowerCase();

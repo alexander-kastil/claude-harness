@@ -310,6 +310,23 @@ test('new scaffolds with the standard\'s script, skips what exists and honors --
   assert.equal((await cli(argv)).out, 'Nothing to be done.');
 });
 
+test('new accepts a plugin-qualified area owner and pads a full-width tree entry', async () => {
+  const f = fixture();
+  providerRoot(f);
+  const target = path.join(f.tmp, 'qualified');
+  const base = ['--summary', 'A test product on Node.', '--root', f.root, '--user-config', f.userConfig];
+  const argv = ['new', target, ...base, '--area', 'mcp=src/agentic-teacher-mcp/**:dotnet-conventions:dotnet-expert', '--area', 'api=src/api/**:dotnet-expert'];
+  assert.equal((await cli([...argv, '--dry-run'])).code, 0);
+  assert.equal(fs.existsSync(target), false);
+  assert.equal((await cli(argv)).code, 0);
+  assert.match(fs.readFileSync(path.join(target, '.claude/rules/mcp.md'), 'utf8'), /dotnet-conventions:dotnet-expert/);
+  assert.match(fs.readFileSync(path.join(target, '.claude/rules/api.md'), 'utf8'), /dotnet-expert/);
+  const claude = fs.readFileSync(path.join(target, 'CLAUDE.md'), 'utf8');
+  assert.match(claude, /^src\/agentic-teacher-mcp\/ +mcp/m);
+  const bad = await cli(['new', path.join(f.tmp, 'bad'), ...base, '--area', 'x=a/**', '--dry-run']);
+  assert.equal(bad.code, 2);
+});
+
 test('validate --repo runs the standard\'s check from a real provider', async () => {
   const f = fixture();
   providerRoot(f);
@@ -357,4 +374,25 @@ test('update refreshes marketplaces, updates a plugin that is behind and syncs a
   assert.match(fs.readFileSync(path.join(f.repo, '.claude/skills/shared/SKILL.md'), 'utf8'), /New body/);
   assert.equal(tree(path.join(f.root, 'repo-sync-backups')).length, 2);
   assert.equal((await cli(['update', '--dry-run', ...f.base])).out.split('\n')[0], 'Nothing to be done.');
+});
+
+test('marketplace add registers through the claude CLI, backs the registry up, and leaves a registered one alone', async () => {
+  const f = fixture();
+  calls.length = 0;
+  setClaudeRunner(async (args, cwd) => {
+    calls.push({ args, cwd });
+    const file = path.join(f.root, 'plugins/known_marketplaces.json');
+    write(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), nh: { source: { source: 'github', repo: args[3] }, installLocation: f.tmp } }));
+    return { code: 0, out: '' };
+  });
+  const add = ['marketplace', 'add', 'owner/scroll-craft', '--scope', 'user', ...f.base];
+  const first = await cli(add);
+  assert.equal(first.code, 0, first.err);
+  assert.match(first.out, /^UPDATE .*known_marketplaces\.json/m);
+  assert.deepEqual(calls[0].args, ['plugin', 'marketplace', 'add', 'owner/scroll-craft', '--scope', 'user']);
+  assert.equal(tree(path.join(f.root, 'repo-sync-backups')).length, 1);
+  assert.equal((await cli(add)).out, 'Nothing to be done.');
+  assert.equal((await cli(['marketplace', 'add', 'https://github.com/Owner/Scroll-Craft', ...f.base])).out, 'Nothing to be done.');
+  assert.equal(calls.length, 1);
+  assert.equal((await cli(['marketplace', 'add', 'nope', ...f.base])).code, 2);
 });

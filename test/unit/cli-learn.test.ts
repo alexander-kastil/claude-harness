@@ -114,7 +114,7 @@ test('time rejects a non-numeric or zero --days with code 2', async () => {
 });
 
 test('lessons lists one row per entry with its line and first date', async () => {
-  const dir = repo({ 'tasks/lessons.md': LESSONS });
+  const dir = repo({ '.tasks/lessons.md': LESSONS });
   const io = capture();
   assert.equal(await lessonsCommand(parse(['lessons', '--repo', dir]), io), 0);
   const text = squash(io.text());
@@ -126,7 +126,7 @@ test('lessons lists one row per entry with its line and first date', async () =>
 });
 
 test('lessons --find filters case-insensitively on title and body', async () => {
-  const dir = repo({ 'tasks/lessons.md': LESSONS });
+  const dir = repo({ '.tasks/lessons.md': LESSONS });
   const io = capture();
   await lessonsCommand(parse(['lessons', '--repo', dir, '--find', 'MANAGED identity']), io);
   const text = squash(io.text());
@@ -136,7 +136,7 @@ test('lessons --find filters case-insensitively on title and body', async () => 
 });
 
 test('lessons --find with no match prints a (none) row, and --json lists the entries', async () => {
-  const dir = repo({ 'tasks/lessons.md': LESSONS });
+  const dir = repo({ '.tasks/lessons.md': LESSONS });
   const none = capture();
   await lessonsCommand(parse(['lessons', '--repo', dir, '--find', 'zzz-no-such-text']), none);
   assert.match(none.text(), /\| \(none\) \|/);
@@ -151,5 +151,5 @@ test('lessons --find with no match prints a (none) row, and --json lists the ent
 
 test('lessons names the path when the file is missing', async () => {
   const dir = repo({});
-  await assert.rejects(lessonsCommand(parse(['lessons', '--repo', dir]), capture()), (e: unknown) => e instanceof Stop && e.code === 1 && e.message.includes(path.join(dir, 'tasks', 'lessons.md')));
+  await assert.rejects(lessonsCommand(parse(['lessons', '--repo', dir]), capture()), (e: unknown) => e instanceof Stop && e.code === 1 && e.message.includes(path.join(dir, '.tasks', 'lessons.md')));
 });

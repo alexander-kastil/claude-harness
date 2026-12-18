@@ -114,6 +114,7 @@ export const COMMANDS: CommandSpec[] = [
   { path: 'skills fix-paths', flags: [{ name: 'market', takes: [] }, { name: 'plugin', takes: [] }, DRY] },
   { path: 'skills rename', flags: [{ name: 'from', takes: 'skills' }, { name: 'to', takes: [] }, { name: 'market', takes: [] }, DRY] },
   { path: 'plugins rename', flags: [{ name: 'from', takes: 'plugins' }, { name: 'to', takes: [] }, DRY] },
+  { path: 'marketplace add', flags: [{ name: 'scope', takes: ['user', 'project'] }, DRY] },
   { path: 'marketplaces', flags: [] },
   { path: 'marketplaces rename', flags: [{ name: 'from', takes: 'markets' }, { name: 'to', takes: [] }, DRY] },
   { path: 'check', flags: [REPO] },

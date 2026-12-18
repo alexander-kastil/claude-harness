@@ -5,7 +5,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TEMPLATES = os.path.join(HERE, "..", "..", "align-harness", "templates")
-TASKS_ROW = "| Plan and corrections | `tasks/todo.md`, `tasks/lessons.md` |"
+TASKS_ROW = "| Plan and corrections | `.tasks/todo.md`, `.tasks/lessons.md` |"
 GITIGNORE = """[Bb]in/
 [Oo]bj/
 node_modules/
@@ -52,7 +52,7 @@ def main():
         areas.append((name.strip(), [g.strip() for g in globs.split(",") if g.strip()], owner.strip()))
 
     bases = [(g.split("*")[0] or g, n) for n, globs, _ in areas for g in globs]
-    tree = "\n".join([f"{b:<24}{n}" for b, n in sorted(bases)] + [f"{'tasks/':<24}todo.md, lessons.md"])
+    tree = "\n".join([f"{b + ' ':<24}{n}" for b, n in sorted(bases)] + [f"{'.tasks/':<24}todo.md, lessons.md"])
     rows = "\n".join([f"| {n} | `.claude/rules/{n}.md` |" for n, _, _ in areas] + [TASKS_ROW])
     rules = "\n".join(f"- {r}" for r in a.rule) or "- None yet."
     hugo = sorted({g.split("*")[0] for _, globs, owner in areas if owner.endswith("hugo-expert") for g in globs})
@@ -66,8 +66,8 @@ def main():
         .replace("{{harness_block}}", read("harness-block.md").strip())
         .replace("{{hard_rules}}", rules)
         .replace("{{working_method}}", read("working-method.md").strip()),
-        "tasks/todo.md": "# Plan\n",
-        "tasks/lessons.md": "# Lessons\n",
+        ".tasks/todo.md": "# Plan\n",
+        ".tasks/lessons.md": "# Lessons\n",
         ".gitignore": gitignore,
     }
     facts = {}

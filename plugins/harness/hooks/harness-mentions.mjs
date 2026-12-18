@@ -21,7 +21,7 @@ const MENTIONS = {
   "session-analyze": { argv: ["sessions", "open"], session: true, description: "Open this session on its page in the Claude Harness panel: cost, who spent it, the timeline" },
   mods: { argv: ["mods", "--session", "latest"], description: "Which mods and guards acted in this session" },
   time: { argv: ["time"], description: "This repo's time ledger by day, with the total" },
-  lessons: { argv: ["lessons"], description: "The entries of this repo's tasks/lessons.md" },
+  lessons: { argv: ["lessons"], description: "The entries of this repo's .tasks/lessons.md" },
   sources: { argv: ["sources"], description: "The skills installed from a source, with their source and version" },
 };
 const MENTION_RE = new RegExp(`(?:^|\\s)@${NAME}:([a-z-]+)(?=[\\s.,;!?)]|$)`, "g");

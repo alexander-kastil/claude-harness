@@ -35,6 +35,7 @@ const FLAGS: Record<string, string[]> = {
   hook: ['scope', 'matcher', 'command'],
   mcp: ['scope', 'url', 'command', 'args', 'transport'],
   plugin: ['scope'],
+  market: ['scope'],
   scaffold: ['summary', 'area', 'rule'],
   update: [],
 };
@@ -46,8 +47,8 @@ export interface Step {
   line: number;
   /** The step as written, for the summary. */
   text: string;
-  verb: 'generate' | 'add' | 'new' | 'update';
-  kind: 'agent' | 'rule' | 'skill' | 'command' | 'hook' | 'mcp' | 'plugin' | 'scaffold' | 'update';
+  verb: 'generate' | 'add' | 'marketplace' | 'new' | 'update';
+  kind: 'agent' | 'rule' | 'skill' | 'command' | 'hook' | 'mcp' | 'plugin' | 'market' | 'scaffold' | 'update';
   name: string;
   args: Args;
   repo: string;
@@ -125,6 +126,15 @@ function stepFrom(a: Args, line: number, text: string, repo: string, baseDir: st
     name = a.words[1] ?? '';
     rest = 2;
     if (!name) bad('add needs <plugin>@<marketplace>');
+  } else if (verb === 'marketplace') {
+    if (a.words[1] !== 'add') {
+      bad('marketplace takes add: marketplace add <owner/repo or url>');
+      return { problems };
+    }
+    kind = 'market';
+    name = a.words[2] ?? '';
+    rest = 3;
+    if (!name) bad('marketplace add needs <owner/repo or url>');
   } else if (verb === 'new') {
     kind = 'scaffold';
     name = a.words[1] ?? '';
@@ -139,7 +149,7 @@ function stepFrom(a: Args, line: number, text: string, repo: string, baseDir: st
   }
   if (a.words.length > rest) bad(`unexpected argument "${a.words[rest]}"`);
   const allowed = FLAGS[kind];
-  const label = verb === 'generate' ? `generate ${kind}` : verb;
+  const label = verb === 'generate' ? `generate ${kind}` : verb === 'marketplace' ? 'marketplace add' : verb;
   for (const key of a.flags.keys()) if (!allowed.includes(key) && !(!script && GLOBAL.has(key))) bad(`unknown flag --${key} for ${label}`);
   const from = one(a, 'from');
   const target = kind === 'scaffold' ? path.resolve(baseDir, name) : repo;
@@ -199,6 +209,11 @@ export function parseScript(text: string, baseDir: string, defaultRepo: string):
 export function validateStep(step: Step, ctx: Pick<Ctx, 'root'>): string[] {  const out: string[] = [];
   const a = step.args;
   const scope = one(a, 'scope');
+  if (step.kind === 'market') {
+    if (scope && scope !== 'user' && scope !== 'project') out.push(`unknown scope "${scope}": user or project`);
+    if (!/^[\w.-]+\/[\w.-]+$/.test(step.name) && !/^(https?:\/\/|git@)\S+$/.test(step.name)) out.push(`"${step.name}" is not <owner>/<repo> or a URL`);
+    return out;
+  }
   if (scope && scope !== 'repo' && scope !== 'user') out.push(`unknown scope "${scope}": repo or user`);
   if (step.kind === 'plugin') {
     if (!/^[\w.-]+@[\w.-]+$/.test(step.name)) return [...out, `"${step.name}" is not <plugin>@<marketplace>`];
@@ -224,7 +239,7 @@ export function validateStep(step: Step, ctx: Pick<Ctx, 'root'>): string[] {  co
   if (step.kind === 'update') return out;
   if (step.kind === 'scaffold') {
     if (!one(a, 'summary')) out.push('new needs --summary "<what the product is and its stack>"');
-    for (const area of a.flags.get('area') ?? []) if (!/^[^=]+=[^:]+:[^:]+$/.test(area)) out.push(`--area needs name=glob[,glob]:owner-agent, got "${area}"`);
+    for (const area of a.flags.get('area') ?? []) if (!/^[^=]+=[^:]+:[^:]+(:[^:]+)?$/.test(area)) out.push(`--area needs name=glob[,glob]:owner-agent, got "${area}"`);
     if (!findProvider(pluginDirs(ctx.root, true))?.scaffold) out.push(`${NO_PROVIDER} It has the scaffold script that new needs.`);
     return out;
   }
@@ -364,6 +379,28 @@ function planPlugin(step: Step, ctx: Ctx): Plan {
   };
 }
 
+const marketKey = (s: string) => s.trim().replace(/^https?:\/\/github\.com\//i, '').replace(/\.git$/i, '').replace(/\/$/, '').toLowerCase();
+
+function planMarket(step: Step, ctx: Ctx): Plan {
+  const project = one(step.args, 'scope') === 'project';
+  const key = marketKey(step.name);
+  const matches = (e: { source?: { repo?: string; url?: string; path?: string } } | undefined) => !!e?.source && [e.source.repo, e.source.url, e.source.path].some(v => !!v && marketKey(v) === key);
+  const registry = path.join(ctx.root, 'plugins', 'known_marketplaces.json');
+  const settings = path.join(project ? path.join(step.repo, '.claude') : ctx.root, 'settings.json');
+  const known = Object.values(readJson(registry)).some(e => matches(e as never));
+  const declared = !project || Object.values(readJson(settings).extraKnownMarketplaces ?? {}).some(e => matches(e as never));
+  if (known && declared) return NOTHING;
+  const changes = [change(fs.existsSync(registry) ? 'UPDATE' : 'CREATE', registry, step.repo, { note: `claude plugin marketplace add ${step.name}` })];
+  if (project || fs.existsSync(settings)) changes.push(change(fs.existsSync(settings) ? 'UPDATE' : 'CREATE', settings, step.repo));
+  return {
+    changes,
+    apply: async () => {
+      const r = await claude(['plugin', 'marketplace', 'add', step.name, '--scope', project ? 'project' : 'user'], step.repo, ctx.root);
+      if (r.code !== 0) throw new Error(`claude plugin marketplace add ${step.name} failed: ${lastLine(r.out)}`);
+    },
+  };
+}
+
 function planHook(step: Step, ctx: Ctx): Plan {
   const a = step.args;
   const file = path.join(one(a, 'scope') === 'user' ? ctx.root : path.join(step.repo, '.claude'), 'settings.json');
@@ -402,7 +439,7 @@ async function planScaffold(step: Step, ctx: Ctx): Promise<Plan> {
     summary: one(a, 'summary') ?? '',
     areas: (a.flags.get('area') ?? []).map(x => {
       const eq = x.indexOf('=');
-      const colon = x.lastIndexOf(':');
+      const colon = x.indexOf(':', eq);
       return { name: x.slice(0, eq), globs: x.slice(eq + 1, colon), owner: x.slice(colon + 1) };
     }),
     rules: a.flags.get('rule') ?? [],
@@ -472,6 +509,8 @@ async function planStep(step: Step, ctx: Ctx): Promise<Plan> {
       return planMcp(step, ctx);
     case 'plugin':
       return planPlugin(step, ctx);
+    case 'market':
+      return planMarket(step, ctx);
     case 'hook':
       return planHook(step, ctx);
     case 'scaffold':

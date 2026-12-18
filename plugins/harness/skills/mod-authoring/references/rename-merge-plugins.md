@@ -38,6 +38,8 @@ The harness CLI does both with backups (`harness:cli`, from the release after 0.
 --from <old>@<market> --to <new>` and `skills rename --from <old> --to <new> --market <dir>`, the
 latter leaving a name before `:` alone. Run each with `--dry-run` first.
 
+The repos to sweep come from `harness repos --json` (the `path` of each row), passed as `--repos a,b,...` to both commands; a `grep -rIl` over the code drive's repo roots ran past 5 minutes on 2026-12-11 and was stopped, while the CLI rewrote 30 files in seconds. Rename skills whose old names share a prefix longest first (`mspartner-class-media` and `-scrape` before `mspartner-class`). The `check` rows still need hand fixes: the plugin's `plugin.json` and catalog descriptions name skills by their bare old names, the plugin README's `# <old>` title, a `<old-skill>` placeholder in a skill body, and absolute paths into `plugins/<old>/` in a repo's `.tasks/`.
+
 ## Merging a mod into its skill plugin
 
 Move `hooks/`, `tests/`, `types/`, `tsconfig.json` and the `.gitignore` for `.claude-plugin/types/`

@@ -46,7 +46,7 @@ function textFiles(a: Args, root: string, more: string[] = []): string[] {
   const synced = path.join(root, 'skills', 'synced');
   const walk = (dir: string) => {
     for (const e of fs.existsSync(dir) ? fs.readdirSync(dir, { withFileTypes: true }) : []) {
-      if (e.name.startsWith('.') || e.name === 'node_modules' || e.name === 'repo-sync-backups') continue;
+      if ((e.name.startsWith('.') && e.name !== '.tasks') || e.name === 'node_modules' || e.name === 'repo-sync-backups') continue;
       const f = path.join(dir, e.name);
       if (e.isDirectory()) {
         if (f !== synced) walk(f);
@@ -148,7 +148,7 @@ export function rewriteRefs(text: string, from: string, to: string, agentToo = f
 }
 
 /** A changelog or a task log is history: it is never rewritten, only listed. */
-export const isHistory = (file: string) => /^changelog(?:\.\w+)?$/i.test(path.basename(file)) || file.split(/[\\/]/).slice(0, -1).includes('tasks');
+export const isHistory = (file: string) => /^changelog(?:\.\w+)?$/i.test(path.basename(file)) || file.split(/[\\/]/).slice(0, -1).includes('.tasks');
 
 /** Whether the skill holding a file has a leaf `references/<name>.md` or a `references/<name>/` folder. */
 export function ownsLeaf(file: string, name: string): boolean {
@@ -186,7 +186,21 @@ export class Session {
   /** A file is backed up once per session, so a second write keeps the original. */
   private readonly saved = new Set<string>();
   constructor(readonly a: Args, readonly root: string, readonly op: SkillsOut['op']) {
-    this.dir = path.join(root, 'repo-sync-backups', backupStamp());
+    const repo = path.basename(root) === '.claude' && fs.existsSync(path.join(path.dirname(root), '.git')) ? path.dirname(root) : null;
+    this.workRepo = repo;
+    this.dir = repo ? path.join(repo, '.work', 'repo-sync-backups', backupStamp()) : path.join(root, 'repo-sync-backups', backupStamp());
+  }
+  private readonly workRepo: string | null;
+  /** A repo's backups live in .work/, which the writer git-excludes before its first write. */
+  private excludeWork() {
+    if (!this.workRepo) return;
+    const info = path.join(this.workRepo, '.git', 'info');
+    if (!fs.existsSync(path.join(this.workRepo, '.git')) || !fs.statSync(path.join(this.workRepo, '.git')).isDirectory()) return;
+    const file = path.join(info, 'exclude');
+    const text = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+    if (text.split(/\r?\n/).some(l => l.trim() === '.work/' || l.trim() === '.work')) return;
+    fs.mkdirSync(info, { recursive: true });
+    fs.writeFileSync(file, text + (text && !text.endsWith('\n') ? '\n' : '') + '.work/\n');
   }
   get dry() {
     return !!one(this.a, 'dry-run');
@@ -210,6 +224,7 @@ export class Session {
     const outside = rel.startsWith('..') || path.isAbsolute(rel);
     const drive = path.parse(file).root.replace(/[:\\/]/g, '');
     const target = path.join(this.dir, outside ? path.join('outside', drive, path.relative(path.parse(file).root, file)) : rel);
+    this.excludeWork();
     fs.mkdirSync(path.dirname(target), { recursive: true });
     fs.copyFileSync(file, target);
     this.made = true;
@@ -375,6 +390,25 @@ const lines = (o: SkillsOut, dry: boolean): string[] => [
   ...(dry ? o.changes.filter(c => c.action !== 'check').map(c => `[dry-run] ${c.action} ${c.file}: ${c.detail}`) : []),
 ];
 
+/**
+ * A market's `plugins/skill-layout.json` lists router plugins with the skills each may hold; creating a skill there under another name is refused.
+ * A market without the file, or a plugin it does not list, is not checked.
+ */
+function checkRouterLayout(market: string | undefined, plugin: string | undefined, name: string): void {
+  if (!market || !plugin) return;
+  const file = path.join(path.resolve(market), 'plugins', 'skill-layout.json');
+  if (!fs.existsSync(file)) return;
+  let router: { skills?: unknown } | undefined;
+  try {
+    router = (JSON.parse(fs.readFileSync(file, 'utf8')) as { routerPlugins?: Record<string, { skills?: unknown }> }).routerPlugins?.[plugin];
+  } catch {
+    return;
+  }
+  if (!router) return;
+  const skills = Array.isArray(router.skills) ? router.skills : [];
+  if (!skills.includes(name)) throw new Stop(`${plugin} is a router plugin in ${file}: ${name} is not in its skills list, so it cannot be created there.`);
+}
+
 export async function skillsCommand(a: Args, io: Io): Promise<number> {
   const [, sub] = a.words;
   const root = rootOf(a);
@@ -391,6 +425,7 @@ export async function skillsCommand(a: Args, io: Io): Promise<number> {
     const pluginDir = plugin && market ? path.join(path.resolve(market), 'plugins', plugin) : undefined;
     const known = plugin && fresh ? skillDirs(a, root, fresh).some(c => c.plugin === plugin) : true;
     if (plugin && fresh && !known && pluginDir && fs.existsSync(pluginDir) && fs.statSync(pluginDir).isDirectory()) {
+      checkRouterLayout(market, plugin, fresh);
       const dir = path.join(pluginDir, 'skills', fresh);
       s.record('create', dir, `new skill ${plugin}:${fresh}, its SKILL.md is missing: write it`);
       if (!s.dry) fs.mkdirSync(path.join(dir, 'references'), { recursive: true });
@@ -407,6 +442,7 @@ export async function skillsCommand(a: Args, io: Io): Promise<number> {
     if (!leaves.length) throw new Stop('skills split needs --leaves a,b: paths inside the skill, e.g. references/film-project.md.', 2);
     const dir = source.plugin ? path.join(path.dirname(source.dir), name) : path.join(root, 'skills', name);
     if (fs.existsSync(dir)) throw new Stop(`Skill ${name} exists already.`);
+    checkRouterLayout(one(a, 'market'), source.plugin, name);
     const description = one(a, 'description') ?? `Split from ${from}: ${leaves.map(l => path.basename(l, '.md')).join(', ')}.`;
     const body = ['---', `name: ${name}`, `description: ${description}`, '---', '', `# ${name}`, '', '| Question | Reference |', '| --- | --- |', ...leaves.map(l => `| ${path.basename(l, '.md')} | [${l}](${l}) |`), ''].join('\n');
     s.record('create', path.join(dir, 'SKILL.md'), `new skill ${name} from ${from}`);

@@ -2,7 +2,7 @@
 name: scaffold-repo-harness
 description: >-
   Write the harness base of a new product repo, stack-neutral, in one run: router CLAUDE.md, one
-  path-scoped .claude/rules file per area with its owner agent, tasks/, .gitignore and a root
+  path-scoped .claude/rules file per area with its owner agent, .tasks/, .gitignore and a root
   README.md, mirroring the reference repo's layout when it is ported from one; creates only what is
   missing. A class repo uses create-class init-class-repo, an existing harness align-harness.
   Triggers on "scaffold repo harness", "init product repo", "new product repo", "harness for a new
@@ -18,6 +18,15 @@ new repo and a realigned one carry the same text. Edit the standard there, never
 
 The built-in `/init` writes its own CLAUDE.md layout, which `harness-guard` rejects. In a repo with no
 CLAUDE.md, run this skill instead, so the first write already passes the check.
+
+A CLAUDE.md deleted in the working tree but still tracked in HEAD is no new repo: rebuild it from
+`git show HEAD:CLAUDE.md` with its sections, order and rules, refresh only the facts disk contradicts
+(the tree block, the stack versions read from the project files, the pointer table), and run
+`check-constitution.py` until `fail=0`. The scaffold script's template would replace the accepted
+text, so it does not run there (2026-12-14, integrations.at: the first check failed on
+`pointer not found: scripts/version.py`, a folder gone since 2026-11-18; the rebuilt router passed
+with `fail=0 review=0`). The check reads pointers in the router only: grep `.claude/rules/` for each
+dead pointer it names in the same pass.
 
 ## 1. Read the repo, ask once for the rest
 

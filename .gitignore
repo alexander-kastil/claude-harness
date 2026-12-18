@@ -1,7 +1,7 @@
 node_modules/
 out/
 *.vsix
-tasks/
+.tasks/
 agent-instructions/
 media/panel.js
 
