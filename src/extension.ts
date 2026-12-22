@@ -123,6 +123,8 @@ import type { UsageTarget } from './usage-rows';
 import { remoteCommand } from './remote';
 
 const WATCHED = '{CLAUDE.md,settings.json,settings.local.json,agents/**,skills/**,commands/**,output-styles/**,rules/**,workflows/**,hooks/**,plugins/installed_plugins.json,plugins/known_marketplaces.json}';
+// A workspace folder's own harness files, so an edit made outside VS Code (a terminal, Claude) refreshes the panel too.
+const REPO_WATCHED = '{CLAUDE.md,CLAUDE.local.md,AGENTS.md,.claude/CLAUDE.md,.claude/settings.json,.claude/settings.local.json,.claude/agents/**,.claude/skills/**,.claude/commands/**,.claude/output-styles/**,.claude/rules/**,.claude/workflows/**,.claude/hooks/**}';
 
 /** Text for a double-quoted prompt on the command line: one line, with nothing a shell would read. */
 const promptText = (text: string) => text.replace(/[\r\n]+/g, ' ').replace(/["`$%^&|<>]/g, "'");
@@ -199,6 +201,7 @@ export function activate(context: vscode.ExtensionContext): void {
     dir => listAccountSessions(dir, accounts())
   );
   let watcher: vscode.FileSystemWatcher | undefined;
+  let repoWatchers: vscode.FileSystemWatcher[] = [];
   let timer: NodeJS.Timeout | undefined;
   // Where each agent and skill was used, over the transcripts of every account; built the first time the Used in tab opens.
   const drawingsDir = path.join(context.globalStorageUri.fsPath, 'drawings');
@@ -430,6 +433,18 @@ export function activate(context: vscode.ExtensionContext): void {
     watcher.onDidChange(scheduleRefresh);
     watcher.onDidCreate(scheduleRefresh);
     watcher.onDidDelete(scheduleRefresh);
+    watchRepos();
+  };
+  // Only the open workspace folders, not every known repo: one watcher each, inside what VS Code already watches.
+  const watchRepos = () => {
+    repoWatchers.forEach(w => w.dispose());
+    repoWatchers = (vscode.workspace.workspaceFolders ?? []).map(f => {
+      const w = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(f, REPO_WATCHED));
+      w.onDidChange(scheduleRefresh);
+      w.onDidCreate(scheduleRefresh);
+      w.onDidDelete(scheduleRefresh);
+      return w;
+    });
   };
 
   const repoViews = () => views.filter(v => v.id !== global.id);
@@ -1450,7 +1465,7 @@ export function activate(context: vscode.ExtensionContext): void {
       edit.replace(uri, new vscode.Range(doc.positionAt(start), doc.positionAt(old.length - end)), next.slice(start, next.length - end));
       await vscode.workspace.applyEdit(edit);
     }),
-    { dispose: () => watcher?.dispose() },
+    { dispose: () => (watcher?.dispose(), repoWatchers.forEach(w => w.dispose())) },
     vscode.workspace.onDidChangeConfiguration(e => {
       if (e.affectsConfiguration('claudeHarness.repoFolders') || e.affectsConfiguration('claudeHarness.removedRepos')) {
         loadScopes();
@@ -1475,6 +1490,7 @@ export function activate(context: vscode.ExtensionContext): void {
     }),
     vscode.workspace.onDidChangeWorkspaceFolders(() => {
       loadScopes();
+      watchRepos();
       refresh();
     }),
 
