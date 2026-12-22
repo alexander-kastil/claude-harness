@@ -328,6 +328,8 @@ claude plugin install harness@claude-harness
 | [Plugins](docs/plugins.md) | Enables, disables, installs and uninstalls plugins, marks mods, builds a new plugin from your skills and agents with Plugin Hunter, and draws a plugin as a Harness and a Process view |
 | [Skills catalog](docs/skills-catalog.md) | Searches the public skills on skills.sh, shows which are installed, and installs one through the Add from skills.sh card |
 | [Skill sources](docs/skill-sources.md) | Adds skills from skills.sh or GitHub, checks them for a newer version, updates them in place, and moves a global skill into a repo |
+| [Environment variables](docs/env-vars.md) | Edits the `env` block of your global settings.json beside every variable Claude Code documents, with its purpose, and masks secrets |
+| [Claude CLI](docs/claude-status.md) | Shows the installed and latest Claude Code version, the changelog in between, and sends the update command; a badge and a notification say when a new version is out |
 | [Permissions](docs/permissions.md) | Edits allow, ask and deny rules, the default mode and additional directories per scope, and lists the tools that asked for permission |
 | [Status line](docs/status-line.md) | Builds the Claude Code status line from fields you switch on and order, with a live preview and a Save that writes it for User or Project |
 | [Routines](docs/routines.md) | Lists your cloud routines and each repo's scheduled tasks, and changes them after a confirm card |

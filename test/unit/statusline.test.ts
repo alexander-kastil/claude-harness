@@ -7,9 +7,10 @@ import { after, test } from 'node:test';
 import { SCRIPT_NAME, buildScript, fieldsOfScript, readStatusline, removeStatusline, saveStatusline } from '../../src/statusline';
 import { statuslineText } from '../../src/shared/statusline-fields';
 
-// Scratch lives on the code drive, never under the C: temp folder.
-fs.mkdirSync('D:/claude-scratch/statusline', { recursive: true });
-const scratch = fs.mkdtempSync('D:/claude-scratch/statusline/unit-');
+// Scratch lives on the code drive, never under the C: temp folder; SCRATCH_ROOT moves it on a machine without one.
+const SCRATCH = process.env.SCRATCH_ROOT || 'D:/claude-scratch';
+fs.mkdirSync(`${SCRATCH}/statusline`, { recursive: true });
+const scratch = fs.mkdtempSync(`${SCRATCH}/statusline/unit-`);
 after(() => fs.rmSync(scratch, { recursive: true, force: true }));
 
 const ALL = ['model', 'context', 'fiveHour', 'weekly', 'cost', 'branch', 'folder'];

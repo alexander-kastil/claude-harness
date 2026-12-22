@@ -1,6 +1,7 @@
-// The side bar view the user had open before the Claude Harness icon in the activity bar was clicked, put back once the main
-// panel is open. VS Code has no API for the active view container, so it is read from the window's workspace state
-// (state.vscdb), which VS Code writes a moment after every change.
+// The side bar view put back when the main panel, opened from the Claude Harness icon in the activity bar, closes. VS Code
+// has no API for the active view container or for whether the side bar is hidden, so the view is read from the window's
+// workspace state (state.vscdb). VS Code (1.148) writes those keys only when the window closes, so during a session this is
+// the view saved by the previous session, or the Explorer.
 import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
@@ -31,8 +32,22 @@ export function readSideBar(db: string): SideBarChoice | undefined {
   }
 }
 
-/** Keeps the user's last side bar choice other than `own`, and `restore` opens it again (or hides the side bar, as it was). */
-export function trackSideBar(context: vscode.ExtensionContext, own: string): { restore(): void } {
+/** Opens the side bar view of a snapshot again; no snapshot or a view that fails is the Explorer. A snapshot's `hidden` is
+ *  not followed: it is the state of the previous session, not of the moment of the click, so the side bar is always shown. */
+export function restoreSideBar(choice: SideBarChoice | undefined): Promise<void> {
+  const run = (command: string) => Promise.resolve(vscode.commands.executeCommand(command)).then(() => undefined);
+  return run(choice?.view ?? EXPLORER).catch(() => run(EXPLORER));
+}
+
+export interface SideBarTracker {
+  /** The user's last side bar choice other than `own`, taken now so later side bar use does not change it. */
+  snapshot(): SideBarChoice | undefined;
+  /** Opens the snapshot's view again, or the Explorer. */
+  restore(choice: SideBarChoice | undefined): Promise<void>;
+}
+
+/** Keeps the user's last side bar choice other than `own`. */
+export function trackSideBar(context: vscode.ExtensionContext, own: string): SideBarTracker {
   const db = context.storageUri ? path.join(path.dirname(context.storageUri.fsPath), 'state.vscdb') : undefined;
   let last: SideBarChoice | undefined;
   const update = () => {
@@ -49,9 +64,7 @@ export function trackSideBar(context: vscode.ExtensionContext, own: string): { r
     context.subscriptions.push({ dispose: () => (clearTimeout(timer), watcher.close()) });
   }
   return {
-    restore() {
-      if (last?.hidden) return void vscode.commands.executeCommand('workbench.action.closeSidebar');
-      void Promise.resolve(vscode.commands.executeCommand(last?.view ?? EXPLORER)).catch(() => vscode.commands.executeCommand(EXPLORER));
-    },
+    snapshot: () => (last ? { ...last } : undefined),
+    restore: restoreSideBar,
   };
 }

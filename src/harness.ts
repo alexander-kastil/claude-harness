@@ -2,7 +2,7 @@ import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { applyEdits, modify, parse as parseJsonc } from 'jsonc-parser';
+import { applyEdits, modify, parse as parseJsonc, parseTree, type ParseError } from 'jsonc-parser';
 import { isSeq, parse as parseYaml, parseDocument, stringify as stringifyYaml, YAMLSeq } from 'yaml';
 import { SkillOrigin, originsOf } from './skill-lock';
 import { specIssues } from './skill-spec';
@@ -90,6 +90,8 @@ export interface Asset {
   version?: string;
   copies?: Copy[];
   meta?: AssetMeta;
+  /** An installed plugin's parts that have no list of their own in the panel: its LSP servers and output styles. */
+  pluginExtras?: { lsp: string[]; outputStyles: string[] };
   /** A skill an MCP server serves: read-only, with its text fetched from the server (`uri` is its SKILL.md). */
   remote?: { server: string; serverName: string; uri: string };
   /** Where a symlinked skill folder points. */
@@ -98,6 +100,8 @@ export interface Asset {
   origin?: SkillOrigin;
   /** Cowork items: who provides it (the marketplace of a synced plugin, the source of a synced skill). */
   owner?: string;
+  /** Output styles: whether the settings file of its scope names it as `outputStyle`. */
+  active?: boolean;
   /** A skill pulled from Cowork: the synced folder it was copied from and whether the copy still matches it. */
   coworkOrigin?: { item: string; from: string; state: 'same' | 'differs' | 'gone' };
   /** Names the body mentions as code spans or slash commands, and the agents and skills its frontmatter names. */
@@ -151,6 +155,8 @@ export interface HarnessScope {
   mcpFile: string;
   userConfig: string;
   installedPlugins: boolean;
+  /** A repo scope: the Claude folder whose plugins/installed_plugins.json lists its project and local installs. */
+  registry?: string;
 }
 
 export interface ScopeView {
@@ -204,7 +210,7 @@ export const globalScope = (root?: string): HarnessScope => {
   return { id: 'global', label: 'Global', base: dir, root: dir, memory: ['CLAUDE.md'], mcpFile: userConfig, userConfig, installedPlugins: true };
 };
 
-export const repoScope = (dir: string, userConfig = path.join(os.homedir(), '.claude.json')): HarnessScope => ({
+export const repoScope = (dir: string, userConfig = path.join(os.homedir(), '.claude.json'), registry?: string): HarnessScope => ({
   id: `repo:${dir}`,
   label: path.basename(dir),
   base: dir,
@@ -213,6 +219,7 @@ export const repoScope = (dir: string, userConfig = path.join(os.homedir(), '.cl
   mcpFile: path.join(dir, '.mcp.json'),
   userConfig,
   installedPlugins: false,
+  registry,
 });
 
 type ServerConfig = { type?: string; command?: string; url?: string; args?: string[] };
@@ -221,6 +228,26 @@ const samePath = (a: string, b: string) => {
   const norm = (p: string) => path.resolve(p).replace(/[\\/]+$/, '');
   return process.platform === 'win32' ? norm(a).toLowerCase() === norm(b).toLowerCase() : norm(a) === norm(b);
 };
+
+/** One record of plugins/installed_plugins.json. */
+export type PluginInstall = { scope?: string; projectPath?: string; version?: string; installPath?: string; lastUpdated?: string };
+
+const installsOf = (root: string, key: string): PluginInstall[] => {
+  const list = (readJson(path.join(root, 'plugins', 'installed_plugins.json')).plugins as Record<string, unknown> | undefined)?.[key];
+  return Array.isArray(list) ? (list as PluginInstall[]) : [];
+};
+const isUser = (e: PluginInstall) => (e.scope ?? 'user') === 'user';
+const appliesTo = (e: PluginInstall, repo?: string) => isUser(e) || (!!repo && !!e.projectPath && samePath(e.projectPath, repo));
+
+/** The installs of a plugin that count in a scope: user installs, plus project and local installs of `repo` when given. */
+export function installsFor(root: string, key: string, repo?: string): PluginInstall[] {
+  return installsOf(root, key).filter(e => appliesTo(e, repo));
+}
+
+/** The project paths of the installs that do not count in the scope; "unknown" for an entry without a project path. */
+export function otherProjects(root: string, key: string, repo?: string): string[] {
+  return [...new Set(installsOf(root, key).filter(e => !appliesTo(e, repo)).map(e => e.projectPath || 'unknown'))];
+}
 
 export const projectKey = (projects: Record<string, unknown>, dir: string): string | undefined => Object.keys(projects).find(k => samePath(k, dir));
 
@@ -782,7 +809,8 @@ export function scan(scope: HarnessScope): Category[] {
   items.set('rule', markdownAssets(scope, path.join(root, 'rules'), 'rule', true, stripMd));
   items.set('agent', markdownAssets(scope, path.join(root, 'agents'), 'agent', false, stripMd));
   items.set('command', markdownAssets(scope, path.join(root, 'commands'), 'command', true, rel => stripMd(rel).replace(/\//g, ':')));
-  items.set('outputStyle', markdownAssets(scope, path.join(root, 'output-styles'), 'outputStyle', false, stripMd));
+  const activeStyle = readJson(outputStyleSettings(scope)).outputStyle;
+  items.set('outputStyle', markdownAssets(scope, path.join(root, 'output-styles'), 'outputStyle', false, stripMd).map(a => ({ ...a, active: typeof activeStyle === 'string' && activeStyle === styleName(a.file) })));
 
   items.set('skill', skillAssets(scope, path.join(root, 'skills')));
 
@@ -863,11 +891,14 @@ export function scan(scope: HarnessScope): Category[] {
   }
 
   const enabled = (settings.enabledPlugins ?? {}) as Record<string, boolean>;
-  const installedFile = path.join(root, 'plugins', 'installed_plugins.json');
-  const installed = (scope.installedPlugins ? readJson(installedFile).plugins ?? {} : {}) as Record<string, Array<{ scope?: string; version?: string }>>;
-  const pluginKeys = new Set([...Object.keys(enabled), ...Object.entries(installed).filter(([, e]) => e.some(x => x.scope === 'user')).map(([k]) => k)]);
+  // The global scope lists user installs; a repo scope lists the project and local installs of that repo.
+  const registry = scope.installedPlugins ? root : scope.registry;
+  const repoDir = scope.installedPlugins ? undefined : scope.base;
+  const registered = registry ? Object.keys((readJson(path.join(registry, 'plugins', 'installed_plugins.json')).plugins ?? {}) as Record<string, unknown>) : [];
+  const here = (key: string) => (registry ? installsFor(registry, key, repoDir).filter(e => (repoDir ? !isUser(e) : true)) : []);
+  const pluginKeys = new Set([...Object.keys(enabled), ...registered.filter(k => here(k).length > 0)]);
   for (const key of [...pluginKeys].sort((a, b) => a.localeCompare(b))) {
-    const version = (installed[key] ?? []).find(x => x.scope === 'user')?.version ?? (installed[key] ?? [])[0]?.version;
+    const version = here(key)[0]?.version;
     const plugin = make('plugin', key, {
       name: key,
       description: [enabled[key] === true ? 'enabled' : 'disabled', version].filter(Boolean).join(' · '),
@@ -881,11 +912,14 @@ export function scan(scope: HarnessScope): Category[] {
 
   for (const name of ['settings.json', 'settings.local.json']) {
     const file = path.join(root, name);
-    if (!fs.existsSync(file)) continue;
+    const exists = fs.existsSync(file);
+    // The global settings.json is listed even before it exists: its form creates it with the first change.
+    if (!exists && !(scope.id === 'global' && name === 'settings.json')) continue;
+    const keys = Object.keys(exists ? readJson(file) : {}).length;
     items.get('settings')!.push(
       make('settings', name, {
         name,
-        description: `${Object.keys(readJson(file)).length} ${Object.keys(readJson(file)).length === 1 ? 'key' : 'keys'}`,
+        description: exists ? `${keys} ${keys === 1 ? 'key' : 'keys'}` : 'not created yet',
         file,
         mtime: mtimeOf(file),
       })
@@ -893,6 +927,50 @@ export function scan(scope: HarnessScope): Category[] {
   }
 
   return KINDS.map(k => ({ ...k, items: items.get(k.kind)!.sort((a, b) => a.name.localeCompare(b.name)) }));
+}
+
+/** The name Claude Code knows an output style by: its frontmatter `name`, else the file name without `.md`. */
+export function styleName(file: string): string {
+  const name = readMarkdown(file).data.name;
+  return typeof name === 'string' && name.trim() ? name.trim() : path.basename(file).replace(/\.md$/i, '');
+}
+
+/** The settings file that activating an output style of this scope writes: the user's settings for the global scope, the local (uncommitted) settings for a repo. */
+export function outputStyleSettings(scope: HarnessScope): string {
+  return path.join(scope.root, scope.id === 'global' ? 'settings.json' : 'settings.local.json');
+}
+
+/** Sets `outputStyle` in the file, or removes it when `name` is undefined. Keeps the rest of the file; never writes over a file that does not parse. */
+export function setOutputStyle(file: string, name: string | undefined): void {
+  const exists = fs.existsSync(file);
+  const text = exists ? readText(file) : '{}';
+  const errors: ParseError[] = [];
+  const value = parseJsonc(text, errors, { allowTrailingComma: true });
+  if (errors.length || !value || typeof value !== 'object' || Array.isArray(value)) throw new Error(`${file} is not valid JSON; it was left unchanged.`);
+  if (!exists && name === undefined) return;
+  // jsonc-parser formats from the start of the line where an edit begins, which would reflow the property before it.
+  // So a new key goes first, and a removed key takes its own line with it, unformatted.
+  const lineOf = name === undefined ? ownLine(text) : undefined;
+  if (lineOf) {
+    fs.writeFileSync(file, text.slice(0, lineOf[0]) + text.slice(lineOf[1]), 'utf8');
+    return;
+  }
+  const edits = modify(text, ['outputStyle'], name, name === undefined ? {} : { formattingOptions: { insertSpaces: true, tabSize: 2, eol: eolOf(text) }, getInsertionIndex: () => 0 });
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, applyEdits(text, edits), 'utf8');
+}
+
+/** The span of the lines that hold only the top-level `outputStyle` property and its comma, when it is not the last property. */
+function ownLine(text: string): [number, number] | undefined {
+  const props = parseTree(text)?.children ?? [];
+  const i = props.findIndex(p => p.children?.[0]?.value === 'outputStyle');
+  if (i < 0 || i === props.length - 1) return undefined;
+  const start = text.lastIndexOf('\n', props[i].offset - 1) + 1;
+  if (text.slice(start, props[i].offset).trim()) return undefined;
+  const comma = text.indexOf(',', props[i].offset + props[i].length);
+  const nl = text.indexOf('\n', comma);
+  if (comma < 0 || nl < 0 || text.slice(comma + 1, nl).trim()) return undefined;
+  return [start, nl + 1];
 }
 
 export function setPluginEnabled(scope: HarnessScope, key: string, value: boolean): void {
@@ -1124,6 +1202,19 @@ export function pluginDirs(root: string, withSources = false): PluginDir[] {
   return [...out.values(), ...sources].sort((a, b) => a.key.localeCompare(b.key) || Number(a.installed) - Number(b.installed));
 }
 
+/** A plugin's hooks, one asset per event and matcher, from hooks/hooks.json or the manifest's hooks. */
+function pluginHookAssets(scope: HarnessScope, dir: string, key: string): Asset[] {
+  const declared = readJson(path.join(dir, '.claude-plugin', 'plugin.json')).hooks;
+  const file = typeof declared === 'object' && declared ? path.join(dir, '.claude-plugin', 'plugin.json') : path.join(dir, typeof declared === 'string' ? declared : path.join('hooks', 'hooks.json'));
+  const groups = new Map<string, string[]>();
+  // A mod's modules are not Claude Code hooks: its page lists them as a mod.
+  for (const h of pluginHooks(dir, key).filter(x => x.event !== 'mod')) {
+    const name = h.matcher ? `${h.event} · ${h.matcher}` : h.event;
+    groups.set(name, [...(groups.get(name) ?? []), h.command]);
+  }
+  return [...groups].map(([name, commands]) => ({ id: `${scope.id}|hook:${name}`, scope: scope.id, kind: 'hook' as Kind, name, description: commands.join(' | '), file, mtime: mtimeOf(file) }));
+}
+
 export function pluginViews(root: string): ScopeView[] {
   return pluginDirs(root).map(p => {
     const scope: HarnessScope = { id: `plugin:${p.key}`, label: `plugin ${p.key}`, base: p.dir, root: p.dir, memory: [], mcpFile: '', userConfig: '', installedPlugins: false };
@@ -1134,6 +1225,9 @@ export function pluginViews(root: string): ScopeView[] {
       categories: [
         { ...kindInfo('agent'), items: markdownAssets(scope, path.join(p.dir, 'agents'), 'agent', false, stripMd) },
         { ...kindInfo('skill'), items: skillAssets(scope, path.join(p.dir, 'skills')) },
+        // Slash commands: Claude Code names a plugin's command by its path under commands/, folders joined with ':'.
+        { ...kindInfo('command'), items: markdownAssets(scope, path.join(p.dir, 'commands'), 'command', true, rel => stripMd(rel).replace(/\//g, ':')) },
+        { ...kindInfo('hook'), items: pluginHookAssets(scope, p.dir, p.key) },
       ],
     };
   });

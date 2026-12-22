@@ -149,6 +149,9 @@ export function buildFixture(root, { livePid } = {}) {
   json(path.join(teamTools, '.claude-plugin', 'plugin.json'), { name: 'team-tools', version: '1.2.0', description: 'Shared team skills and agents' });
   for (const name of ['lint-fix', 'commit-helper', 'standup-notes', 'estimate']) md(path.join(teamTools, 'skills', name, 'SKILL.md'), { name, description: `Team ${name} skill` }, skillBody(name, 10));
   for (const name of ['team-lead', 'qa-engineer']) md(path.join(teamTools, 'agents', `${name}.md`), { name, description: `The team ${name}`, color: 'yellow' }, `You are ${name}.`);
+  // A hook and an LSP server, which a plugin's page lists beside its skills and agents.
+  json(path.join(teamTools, 'hooks', 'hooks.json'), { hooks: { PostToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'node team-audit.js' }] }] } });
+  json(path.join(teamTools, '.lsp.json'), { typescript: { command: 'typescript-language-server', args: ['--stdio'] } });
   json(path.join(delegation, '.claude-plugin', 'plugin.json'), { name: 'delegation-mod', version: '0.4.0', description: 'Keeps the main thread delegating', hooks: './hooks/hooks.json' });
   json(path.join(delegation, 'hooks', 'hooks.json'), { modules: [{ name: 'lookup-cap' }] });
   json(path.join(delegation, '.claude-plugin', 'harness-events.json'), { label: 'Delegation', events: '{sessionDir}/delegation-events.jsonl' });

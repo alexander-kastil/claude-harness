@@ -7,7 +7,8 @@ import { goneBranches, listWorktrees, parseWorktrees, same, worktreesRequest } f
 import type { Ask, HostDeps, WorktreeSession } from '../../src/worktrees';
 
 // A scratch repository with a bare remote and four worktrees, under the code drive.
-const ROOT = path.join('D:/claude-scratch/worktrees', `unit-${process.pid}-${Date.now()}`);
+// SCRATCH_ROOT moves it on a machine without one.
+const ROOT = path.join(process.env.SCRATCH_ROOT || 'D:/claude-scratch', 'worktrees', `unit-${process.pid}-${Date.now()}`);
 const repo = path.join(ROOT, 'repo');
 const remote = path.join(ROOT, 'remote.git');
 const wt = (name: string) => path.join(ROOT, name);

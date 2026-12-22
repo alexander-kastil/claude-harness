@@ -233,9 +233,15 @@ async function marketplacesShot() {
   await home();
   await s.mouse('.sidebar-head [aria-label="Refresh"]', '');
   await s.mouse('.sidebar-head [aria-label="Marketplaces"]', '');
-  await s.waitFor(D => D.querySelector('.main-head h1')?.textContent.trim() === 'Marketplaces' && /docs-kit/.test(D.querySelector('.main-body')?.textContent || ''));
+  // The summary lists marketplaces only, so wait for the directory marketplace's row.
+  await s.waitFor(D => D.querySelector('.main-head h1')?.textContent.trim() === 'Marketplaces' && /local-market/.test(D.querySelector('.main-body')?.textContent || ''));
   await sleep(500);
   await shoot('marketplace-health', ['.main-head', '.main-body'], { width: 1280, maxHeight: 472 });
+  // The hosted marketplace's own page: search, Installed only, Contains, Install and the source link.
+  await s.mouse('.main-body .at-row:not(.at-head)', 'acme-market');
+  await s.waitFor(D => D.querySelector('.main-head h1')?.textContent.trim() === 'acme-market' && /team-tools/.test(D.querySelector('.main-body')?.textContent || ''));
+  await sleep(500);
+  await shoot('marketplace-page', ['.main-head', '.main-body'], { width: 1280, maxHeight: 472 });
 }
 
 async function mapDeniedShot() {
