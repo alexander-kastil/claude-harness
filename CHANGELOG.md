@@ -34,6 +34,7 @@ All notable changes to Claude Harness are listed here, newest first. The format 
 
 - Plugins: a plugin counts as installed only for the user, or for the open repository when it was installed with `--scope project` or `--scope local`; installs that belong to another project no longer show as installed everywhere, and Uninstall uses the scope the plugin was installed with instead of `--scope project`. Install now offers the local scope as well as user and project.
 - Plugins: a plugin made only of commands, such as `code-review`, no longer shows zero of everything on its page.
+- The panel refreshes when an open workspace folder's harness files change outside VS Code, such as `.claude/settings.local.json` edited from a terminal or by Claude: an output style activated there shows as Active without a reload. Before, only `~/.claude` was watched, and a repo's files refreshed the panel only when saved in the editor.
 
 ## [2.2.0] - 2026-12-18
 
