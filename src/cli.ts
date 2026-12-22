@@ -96,6 +96,8 @@ Usage: node cli.js <command> [options]
                                       Make sure an MCP server is configured, through claude mcp add.
   add <plugin>@<marketplace> [--scope repo|user] [--dry-run]
                                       Make sure a plugin is installed (claude plugin install) and enabled.
+  marketplace add <owner/repo|url> [--scope user|project] [--dry-run]
+                                      Make sure a marketplace is registered (claude plugin marketplace add); one that is registered stays as it is.
   new <repo> --summary <t> [--area name=glob[,glob]:owner]... [--rule <t>]... [--dry-run]
                                       Scaffold a repo's harness with the harness standard's scaffold script; files that exist are skipped.
   update [--repo <dir>] [--dry-run]   Bring installed plugins up to their marketplace version and the repo's skills and agents up to their Global copy.
@@ -125,7 +127,7 @@ Usage: node cli.js <command> [options]
                                       Which mods and guards acted in a session, how often and what they held.
   time [--repo <dir>] [--days <n>]    The repo's time ledger (.time/working-time.md) by day, with the total.
   lessons [--repo <dir>] [--find <text>]
-                                      The entries of the repo's tasks/lessons.md, optionally only those that mention a text.
+                                      The entries of the repo's .tasks/lessons.md, optionally only those that mention a text.
   sources                             The skills installed from a source, with their source and version, and the plugin that ships each one linked to a plugin.
   sources check                       Which of those skills have an update at their source (a plugin's skill: a newer release tag than its recorded version).
   sources update --name <skill> [--plugin <plugin>] [--dry-run]
@@ -507,7 +509,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
       return await mediaCommand(a, io);
     } else if (cmd === 'skills') {
       return await skillsCommand(a, io);
-    } else if (cmd === 'generate' || cmd === 'g' || cmd === 'add' || cmd === 'new' || cmd === 'update' || cmd === 'validate' || cmd === 'run') {
+    } else if (cmd === 'generate' || cmd === 'g' || cmd === 'add' || cmd === 'marketplace' || cmd === 'new' || cmd === 'update' || cmd === 'validate' || cmd === 'run') {
       return await buildCommand(a, io);
     } else if (cmd === 'complete') {
       return await completeCommand(a, io);

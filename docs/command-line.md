@@ -76,6 +76,7 @@ Each command follows `harness ` (or `node <extension folder>/out/src/cli.js `).
 | `validate [<file>] [--repo <dir>]` | Checks a `.harness` script line by line, and the harness of `--repo`. Writes nothing. |
 | `run <file> [--dry-run]` | Validates a `.harness` script, then applies it step by step. Stops at the first failing step and ends with a summary table. |
 | `marketplaces` | Every marketplace with its plugins, how many are installed and enabled, and the problems: an update available, or a plugin enabled without an install. |
+| `marketplace add <owner/repo\|url> [--scope user\|project] [--dry-run]` | Makes sure a marketplace is registered (`claude plugin marketplace add`); one that is already registered stays as it is. |
 | `marketplaces rename --from <name> --to <name> [--dry-run]` | Renames a directory marketplace in its catalog and in the settings that name it, and prints the `claude plugin marketplace` commands that register it again. |
 | `check [--repo <dir>]` | The harness checks of the known repos, or of one, against the harness standard, with each failed check and whether a fix exists. |
 | `check fix [--repo <dir>] [--dry-run]` | Applies the fixes the checks offer for settings and hooks; each repo's settings and hooks are backed up first. |

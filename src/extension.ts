@@ -113,6 +113,7 @@ import { hookRows, hookTarget } from './usage-hooks';
 import { quotaThresholds, registerQuota } from './quota';
 import { analyzeSkill, repairPrompt, repairQuestions, resolvePrompt, slimPrompt } from './slim';
 import { DRAW_SYSTEM, MARKET_PREFIX, PROCESS_SUFFIX, PROCESS_SYSTEM, contentHash, drawPrompt, drawSource, drawable, extractSvg, marketProcessPrompt, marketProcessText, marketText, processPrompt, processSource, readDrawing, writeDrawing } from './drawing';
+import { issueWords } from './shared/slim';
 import type { SlimReport } from './shared/slim';
 // teams
 import { readTeam } from './teams';
@@ -1014,6 +1015,16 @@ export function activate(context: vscode.ExtensionContext): void {
       const asset = find(id);
       if (!asset || asset.kind !== 'skill' || !asset.dir) return undefined;
       return skillReport(asset);
+    },
+    slimList: () => {
+      const out: Record<string, string[]> = {};
+      for (const v of views)
+        for (const a of v.categories.find(c => c.kind === 'skill')?.items ?? []) {
+          if (!a.dir || out[a.id]) continue;
+          const words = issueWords(skillReport(a));
+          if (words.length) out[a.id] = words;
+        }
+      return out;
     },
     slimAsset: async (id, answer, ask) => {
       const asset = find(id);

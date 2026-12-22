@@ -27,10 +27,6 @@ export const openSecurity = () => {
   showPage('security');
 };
 
-// The overview's entry: a plain button beside the tabs, since the check does not start Claude.
-export const securityButton = () =>
-  el('button', { className: 'secondary security-open', title: 'Security\nHooks that run downloaded code, MCP secrets written into files, rules that allow every command and skills from unknown sources.', 'aria-label': 'Security', onclick: openSecurity }, icon('shield'), el('span', {}, 'Security'));
-
 const filterOf = () => state.securityFilter || { severity: 'all', check: 'all' };
 
 // The findings are the shared table: severity, the finding, where it is, and its quiet actions. Why it matters, what Resolve does and the

@@ -28,7 +28,7 @@ import { redrawCheckpoint, renderSession } from './session-page';
 import { renderSessionsPage, showSession } from './sessions';
 import { renderSidebar } from './sidebar';
 import { renderSkillsCatalog } from './skills-catalog';
-import { storeSlim } from './slim';
+import { storeIssues, storeSlim } from './slim';
 // teams
 import { onTeamsMessage } from './teams';
 import { storeDrawing } from './drawing';
@@ -390,6 +390,8 @@ onMessage(m => {
           state.distScroll = undefined;
         });
     }
+  } else if (m.type === 'slimList') {
+    if (storeIssues(m) && state.page === 'kind' && !state.detail && state.kindPage && state.kindPage.kind === 'skill') state.kindPage.refresh?.();
   } else if (m.type === 'slim') {
     if (storeSlim(m) && state.detail && state.detail.asset.id === m.id && state.detailMode !== 'edit') keepMainScroll(renderMain);
   } else if (m.type === 'drawing') {

@@ -1,7 +1,7 @@
 // @ts-nocheck
 // Type pages: every element of one kind, with search, presets and facets.
 import { LIST_VIEWS, SOURCES, marketClass, marketClassOf, rootSkills, app, categoryOf, command, persist, vscode, mcpFailed, tidyError, groupItems, labelOf, linkName, metaOf, pluginLabel, pluginOf, select, showMarket, showRepo, singular, skillPluginOf, sourceName, state, twinText, twinsOf, viewOf } from './core';
-import { countHead, el, highlight, icon, iconBtn, plural } from './dom';
+import { countHead, el, highlight, icon, iconBtn, plural, tag } from './dom';
 import { hideHover } from './hover';
 import { distButtons, distNotice, hasUpdate, isTracked, originText, originTip, sourceTone, syncText, syncTip } from './dist';
 import { huntButton } from './hunt';
@@ -11,7 +11,7 @@ import { tabBar } from './repo-page';
 import { assetTable, descOf, glyphOf, groupHead, pluginSwitch } from './tables';
 import { marketIcon, sourceLine, sourceTip } from './pages';
 import { fmtTokens } from './refs';
-import { byDescriptionCost, costText, costTip, descTokens, hasHeavyDescription, hasLongDescription } from './slim';
+import { askIssues, byDescriptionCost, costText, costTip, descTokens, hasHeavyDescription, hasLongDescription, issuesOf } from './slim';
 import { askTotals, countTone, isNeverUsed, isStale, totalsKnown, usedText, usedTip } from './usage-more';
 
 export const COPYABLE_KINDS = ['rule', 'agent', 'skill', 'command', 'outputStyle', 'workflow', 'hook'];
@@ -185,6 +185,22 @@ export function kindSuggestions(kind, entries, q, facets) {
   return [...openers, ...presets.slice(0, 3), ...values.slice(0, 6), ...items];
 }
 
+// Where one copy lives, in the names the page's group headings use; a plugin's item adds the plugin it ships in.
+export const sourceOfEntry = (kind, e) => {
+  const group = LIST_VIEWS[kind] ? (groupItems(kind, [e.a])[0] || [[]])[0][1] : '';
+  return [group || (e.v && e.v.label) || '', pluginNameOf(e.a)].filter(Boolean).join(' · ');
+};
+
+// Two repos of one name (the same folder name under different parents) are told apart by the parent folder.
+export const parentFolderOf = a => {
+  const root = String(a.file || '').replace(/\\/g, '/').split('/.claude/')[0].split('/');
+  return root.length > 2 ? root[root.length - 2] : '';
+};
+
+// The source chip of a suggestion row and of the Skills Source column: the normalized Origin token of the other kind pages
+// (global, repo, marketplace, ...), never a repo, plugin or folder name; those are in the hover card.
+export const originChip = (kind, e) => tag(originText(e.a), originTip(e.a));
+
 export const toolsText = a => (metaOf(a).tools ? plural(metaOf(a).tools.length, 'tool') : 'all tools');
 // The MCP Source cell is the same token vocabulary as every Origin; the config file or plugin is in the hover card.
 export const mcpSourceCell = a => (a.source === 'plugin' ? marketClass(a) || 'plugin' : a.source === 'claude.ai' ? 'claude.ai' : a.source === 'project' || a.source === 'local' ? 'repo' : 'global');
@@ -240,6 +256,39 @@ export const KIND_FACTS = {
 };
 KIND_FACTS.mod = KIND_FACTS.plugin;
 
+// The Skills page is the name and what the skill holds (owner, 2026-12-18): its subskills (`<skill>-<topic>` of the same source, as
+// `rootSkills` hides them), its scripts (`scripts/`), the rest of its files beside SKILL.md, and the issues its own page lists.
+const isScript = f => /^scripts\//.test(f);
+const scriptsOf = a => (a.files || []).filter(isScript);
+const otherFilesOf = a => (a.files || []).filter(f => f !== 'SKILL.md' && !isScript(f));
+const listTip = (head, names) => (names.length ? `${head}\n${names.slice(0, 12).join('\n')}${names.length > 12 ? `\n+${names.length - 12} more` : ''}` : '');
+
+export const subskillsByParent = () => {
+  const all = kindEntries('skill', true).map(e => e.a);
+  const byScope = new Map();
+  for (const a of all) byScope.set(a.scope, [...(byScope.get(a.scope) || []), a.name]);
+  return a => (byScope.get(a.scope) || []).filter(n => n !== a.name && n.startsWith(`${a.name}-`));
+};
+
+// Issues is the count of what the skill's own page lists, blank until the host has measured; the words are in the hover card.
+const issueCount = a => {
+  const words = issuesOf(a.id);
+  return words ? String(words.length) : '';
+};
+
+// The Source column is the same normalized chip as the dropdown's.
+export const skillPageFacts = () => {
+  const subs = subskillsByParent();
+  const source = { head: 'Source', track: 'minmax(120px, 2fr)', muted: true, cell: e => originChip('skill', e) };
+  return [
+    source,
+    ['Subskills', 84, a => String(subs(a).length), a => listTip('Subskills', subs(a))],
+    ['Scripts', 72, a => String(scriptsOf(a).length), a => listTip('Scripts', scriptsOf(a))],
+    ['Other', 64, a => String(otherFilesOf(a).length), a => listTip('Other files', otherFilesOf(a))],
+    ['Issues', 64, issueCount, a => ((issuesOf(a.id) || []).length ? `Issues\n${issuesOf(a.id).join('\n')}` : '')],
+  ];
+};
+
 // A type page opens listing every item of its kind; its header says how many live in the scope it was opened from.
 export const showKindPage = (kind, scope) => {
   state.page = 'kind';
@@ -258,6 +307,8 @@ export function renderKindPage() {
   const facts = KIND_FACTS[p.kind] || [];
   // The Used column reads the usage index when there is one; this never builds it.
   if (USED_KINDS.includes(p.kind) && !p.counting) askTotals(p.kind);
+  // The Skills page's Issues column: what each skill's own page lists, measured once per opened page.
+  if (p.kind === 'skill') askIssues(p);
   let entries = kindEntries(p.kind);
   // The marketplace headings show where each one lives; the list is read once, as the nav does.
   if (state.markets === undefined) {
@@ -349,10 +400,11 @@ export function renderKindPage() {
   };
   const drawResults = () => {
     const hits = filterEntries(p.kind, entries, textQ(), p.facets);
-    // A column that is blank in every row of this list is left out.
-    const shown = facts.filter(f => hits.some(e => String(f[2](e.a, e.v)) !== ''));
-    const withDesc = hits.some(e => descOf(e.a));
-    const cols = p.kind === 'mcp' && hits.some(e => twinsOf(e.a).length) ? [...shown, ['Duplicate of', 92, a => twinsOf(a).map(mcpSourceCell).join(', '), a => `Duplicate of\n${twinText(a)}`]] : shown;
+    // A column that is blank in every row of this list is left out. The overview tables carry no Used column (owner, 2026-12-18).
+    const shown = facts.filter(f => f[0] !== 'Used').filter(f => hits.some(e => String(f[2](e.a, e.v)) !== ''));
+    const lean = p.kind === 'skill';
+    const withDesc = !lean && hits.some(e => descOf(e.a));
+    const cols = lean ? skillPageFacts() : p.kind === 'mcp' && hits.some(e => twinsOf(e.a).length) ? [...shown, ['Duplicate of', 92, a => twinsOf(a).map(mcpSourceCell).join(', '), a => `Duplicate of\n${twinText(a)}`]] : shown;
     // The ranking preset lists the dearest description first in one table, across the groups.
     const ranked = p.kind === 'skill' && has({ kind: 'preset', value: 'ranked' });
     if (ranked) hits.sort((x, y) => byDescriptionCost(x.a, y.a));
@@ -384,9 +436,9 @@ export function renderKindPage() {
             const startsRepos = isRepo && !seenRepo && seenOther;
             if (isRepo) seenRepo = true;
             else seenOther = true;
-            return el('div', { className: `origin-section${startsRepos ? ' repo-start' : ''}` }, head, folded ? null : assetTable(list, cols, textQ(), label, scoped, withDesc));
+            return el('div', { className: `origin-section${startsRepos ? ' repo-start' : ''}` }, head, folded ? null : assetTable(list, cols, textQ(), label, scoped, withDesc, lean));
           })
-        : [assetTable(hits, cols, textQ(), cat.label, scoped, withDesc)];
+        : [assetTable(hits, cols, textQ(), cat.label, scoped, withDesc, lean)];
     results.replaceChildren(
       ...[
         el('div', { className: 'group-label' }, hits.length === entries.length ? `${entries.length} ${lower}` : `${hits.length} of ${entries.length} ${lower}`),
@@ -478,6 +530,7 @@ export function renderKindPage() {
           },
           icon(it.kind === 'item' ? glyphOf(it.e.a) : it.kind === 'group' ? it.g[2] : (groupOf(it.kind) || [])[2] || 'filter'),
           el('span', { className: 'name' }, it.kind === 'item' ? highlight(it.label, q()) : it.label),
+          it.kind === 'item' ? originChip(p.kind, it.e) || null : null,
           el('span', { className: 'desc' }, it.kind === 'item' ? 'Open' : it.kind === 'group' ? `${it.n} ${it.n === 1 ? 'value' : 'values'}` : `${it.n} ${it.n === 1 ? singular(cat).toLowerCase() : lower}`)
         )
       )

@@ -35,6 +35,29 @@ All notable changes to Claude Harness are listed here, newest first. The format 
 - Plugins: a plugin counts as installed only for the user, or for the open repository when it was installed with `--scope project` or `--scope local`; installs that belong to another project no longer show as installed everywhere, and Uninstall uses the scope the plugin was installed with instead of `--scope project`. Install now offers the local scope as well as user and project.
 - Plugins: a plugin made only of commands, such as `code-review`, no longer shows zero of everything on its page.
 
+## [2.2.0] - 2026-12-18
+
+### Added
+
+- The harness CLI registers a plugin marketplace source with `marketplace add <owner/repo|url> [--scope user|project] [--dry-run]`, so a marketplace such as scroll-craft can be added from the command line.
+- The extension's search suggestions show each item's source as a chip with the normalized origin word (global, repo, marketplace), in an aligned column, on every kind page (owner: "when filtering for skills we want to see the source here ... also consider for othr artifact types", "you can use chips but just normailized ones").
+
+### Changed
+
+- The harness CLI's `skills split` and `skills move --to <plugin>:<new-skill>` refuse to create a skill in a router plugin of `--market` unless `plugins/skill-layout.json` lists it in that plugin's skills; they exit 1 naming the file. A market without the file, or a plugin it does not list, is not checked.
+- The extension's Skills table has the columns Name, Source, Subskills, Scripts, Other and Issues, the issues as a count (owner: "the skills view is bloated with columns that dont help me ... i would rather see the content count and if there are issues").
+- The extension removes the Used column from every artifact overview table (owner: "remove the used from all the artifact overview tables").
+- The extension's home page no longer has the "Recently changed" and "Security" filters.
+- The harness CLI keeps a repo's skill-sync backups in `.work/repo-sync-backups/`, git-excluded through `.git/info/exclude`, instead of a `repo-sync-backups/` folder inside `.claude/`.
+- The harness reads and writes the repo's `.tasks/` folder instead of `tasks/` (owner: "you have tasks!!! rename to .tasks and update the skills ...").
+- harness plugin: the context-engineering leaf `house-rules` sends every tool, script, intermediate file, log, state, store and pipeline working folder a session, agent, skill or mod writes in a repo to `.work/<name>/`, git-excluded, and the session or agent that wrote it deletes it when its work is done; pipeline working folders and override configs no longer stay in `assets/`, which takes only a permanent output the owner asks for beside the owner's own content (owner: "most of what you produce are not deliverables ... they are your temp tools and files", "the rule should point to .work from now on and this should be git excluded", "unless i ask you for a permanent output (then to assets) you clean your work when done").
+- harness plugin 2.1.3: the context-engineering leaf `house-rules` puts every store and scratch folder a mod, skill, script or session writes into a repo under `.work/<name>/`, git-excluded through a `.work/` line in `.git/info/exclude` that the writer adds before its first write; `assets/` holds only the owner's content (owner: "stop bloating my assets folder with your shit", "if you need you can use a .work folder", "git exclude that").
+
+### Fixed
+
+- The harness CLI accepts an owner written with its plugin name, such as `dotnet-conventions:dotnet-expert`, and the generated CLAUDE.md project tree pads the `src/agentic-teacher-mcp/` entry's column with its missing space.
+- `plugins rename` rewrites the MCP tool names `mcp__plugin_<old>_<server>__` and the plugin folder path in settings files, CLAUDE.md and the repo's `.claude` files, so a renamed plugin keeps its permissions and hooks (owner: "rename this ... to raspberry-pi").
+
 ## [2.1.0] - 2026-12-01
 
 ### Added
@@ -65,6 +88,12 @@ All notable changes to Claude Harness are listed here, newest first. The format 
 - Skill pages: one list style and one row spacing for references, files and sections; subskills are hidden from the Skills list and open from their parent
 - Marketplace and commercial sources are told apart in the Origin and Marketplace columns
 - Header bars are leaner: every page's commands sit in one command bar under the title, the session page included
+- Skill pages: the Overview tab replaces Instructions; Allowed tools is its own card, shown only when the skill lists tools, and the Tools tab is gone (owner: "the tools tab goes and allowed tools is only displayed if it has content and has its own box")
+- Skill pages: the Outline card is removed from Overview; the size checks move into an Issues tab before Used in, shown only when there are issues
+- Skill pages: the count badges on the card heads are removed (owner: "and remove that fuck count")
+- Agent pages: the Triggers & Tasks tab sits after Tools, in the order System prompt, Tools, Triggers & Tasks, Used in, Connections
+- Skills over MCP show no edit actions, since the server cannot change them
+- Page headers: the Reveal and top Edit actions are removed, and Open in editor moves into the document card head
 - Tables everywhere: lists that were hand-built rows use the same grid table
 - One component for each of the tab bar, the list row, the header command bar and the fact row, replacing their per-view copies
 

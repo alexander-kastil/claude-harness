@@ -134,7 +134,7 @@ export const pluginSwitch = a =>
 const SOURCE_HEADS = new Set(['Source', 'Origin', 'Marketplace', 'Scope']);
 const STATE_HEADS = new Set(['Status', 'Sync', 'Active']);
 const CENTER_HEADS = new Set(['Status', 'Sync', 'Version', 'Enabled', 'Installed', 'Latest', 'Active']);
-const NUMERIC = new Set(['Files', 'Desc', 'Cost', 'Used', 'Changed', 'Keys']);
+const NUMERIC = new Set(['Files', 'Desc', 'Cost', 'Used', 'Changed', 'Keys', 'Subskills', 'Scripts', 'Other', 'Issues']);
 
 // A fact column: [header, width in px, value, optional hover text, optional tone, optional control that replaces the text].
 export const factCol = ([head, width, value, tip, tone, control, low]) => {
@@ -151,7 +151,8 @@ export const factCol = ([head, width, value, tip, tone, control, low]) => {
   return { head, track: `minmax(${least}px, ${most}px)`, low, num: NUMERIC.has(head), muted: !NUMERIC.has(head), align: CENTER_HEADS.has(head) ? 'center' : undefined, tone: tone ? e => tone(e.a) : undefined, cell: control ? e => control(e.a) : head === 'Used' ? e => (text(e) === 'never' ? stateTag('never', 'none') : text(e)) : text, title: e => (tip ? tip(e.a) : text(e).length * 7 > most ? text(e) : '') };
 };
 
-export function assetTable(entries, facts, q, label, showScope = new Set(entries.map(e => e.v.id)).size > 1, withDesc = true) {
+// `lean` leaves out the Changed and Scope columns: the Skills page is Name and its own facts alone.
+export function assetTable(entries, facts, q, label, showScope = new Set(entries.map(e => e.v.id)).size > 1, withDesc = true, lean = false) {
   const cols = [
     {
       head: 'Name',
@@ -163,8 +164,9 @@ export function assetTable(entries, facts, q, label, showScope = new Set(entries
     // An agent's color is a column of its own, right of the name.
     ...(entries.some(e => e.a.kind === 'agent') ? [{ head: 'Color', track: '52px', align: 'center', cell: e => (agentColorClass(metaOf(e.a).color) ? el('span', { className: `swatch ${agentColorClass(metaOf(e.a).color)}` }) : '') }] : []),
     ...(withDesc ? [{ head: 'Description', track: 'minmax(100px, 3fr)', muted: true, wide: true, cell: e => highlight(descOf(e.a) || '', q), title: e => descOf(e.a) }] : []),
-    ...[...facts, CHANGED].map(factCol),
+    // A fact is a [head, width, ...] row, or a finished column.
+    ...(lean ? facts : [...facts, CHANGED]).map(f => (Array.isArray(f) ? factCol(f) : f)),
   ];
-  if (showScope) cols.push(factCol(['Scope', 130, (a, v) => (a.source === 'plugin' ? 'Plugins' : v.label), undefined, undefined, undefined, true]));
+  if (showScope && !lean) cols.push(factCol(['Scope', 130, (a, v) => (a.source === 'plugin' ? 'Plugins' : v.label), undefined, undefined, undefined, true]));
   return gridTable(cols, entries.map(e => Object.assign({ open: () => (e.a.remote ? goTo(e.a.id) : select(e.a.id)), className: [e.a.enabled === false ? 'disabled' : '', state.distScroll === e.a.id ? 'flash' : ''].filter(Boolean).join(' '), context: skillContext(e.a) }, e)), label);
 }

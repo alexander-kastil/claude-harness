@@ -400,3 +400,32 @@ test('skills move into a new skill of an existing plugin creates the folders and
   assert.equal((await cli(['skills', 'move', '--leaf', 'film/references/cut.md', '--to', 'nowhere:fresh2', ...f.base])).code, 1);
   assert.equal((await cli(['skills', 'move', '--leaf', 'film/references/cut.md,film/SKILL.md', '--to', 'other:fresh3/references/a.md', ...f.base])).code, 2);
 });
+
+const routerLayout = (f: { market: string }, skills: string[]) =>
+  write(f.market, 'plugins/skill-layout.json', JSON.stringify({ limits: {}, routerPlugins: { other: { roots: ['x'], skills } } }));
+
+test('skills split refuses a new skill in a router plugin unless skill-layout.json lists it', async () => {
+  const f = fixture();
+  write(f.market, 'plugins/other/skills/x/references/part.md', '# Part\n');
+  routerLayout(f, ['x']);
+  const args = ['skills', 'split', '--from', 'other:x', '--name', 'part', '--leaves', 'references/part.md', ...f.base];
+  const r = await cli(args);
+  assert.equal(r.code, 1);
+  assert.match(r.err, /skill-layout\.json/);
+  assert.ok(!has(f.market, 'plugins/other/skills/part'));
+  routerLayout(f, ['x', 'part']);
+  assert.equal((await cli(args)).code, 0);
+  assert.ok(has(f.market, 'plugins/other/skills/part/SKILL.md'));
+});
+
+test('skills move --to <plugin>:<new-skill> refuses a router plugin skill that is not listed, and skips a plugin the file does not list', async () => {
+  const f = fixture();
+  routerLayout(f, ['x']);
+  const r = await cli(['skills', 'move', '--leaf', 'film/references/cut.md', '--to', 'other:fresh', ...f.base]);
+  assert.equal(r.code, 1);
+  assert.match(r.err, /skill-layout\.json/);
+  assert.ok(!has(f.market, 'plugins/other/skills/fresh'));
+  write(f.market, 'plugins/skill-layout.json', JSON.stringify({ routerPlugins: { elsewhere: { roots: ['y'], skills: ['y'] } } }));
+  assert.equal((await cli(['skills', 'move', '--leaf', 'film/references/cut.md', '--to', 'other:fresh', ...f.base])).code, 0);
+  assert.ok(has(f.market, 'plugins/other/skills/fresh'));
+});

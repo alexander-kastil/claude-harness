@@ -142,15 +142,13 @@ test('the Repositories tile counts the repositories, opens their tab by click an
   assert.equal(new Set(widths).size, 1, `tile widths: ${widths}`);
 });
 
-test('before the index exists the Used and Cost columns and the detail page agree, and Count usage builds it', T, async () => {
+test('before the index exists the detail page claims nothing, and Count usage builds it', T, async () => {
   await openRow('Skills', 'release-playbook');
   const detail = await text();
   assert.doesNotMatch(detail, /in 0 sessions|never ran/, 'the detail page claims nothing without an index');
   await tile('Skills');
-  const zeros = await s.waitFor(D => [...D.querySelectorAll('.main [role=row]')].filter(r => r.textContent.startsWith('release-playbook')).flatMap(r => [...r.querySelectorAll('.at-fact.bad')].filter(c => c.textContent === '0')).length);
-  assert.equal(zeros, 2, 'Used and Cost both show a red 0');
   await s.mouse('.main-head button', 'Count usage');
-  await s.waitFor(D => !/Count usage|Counting/.test(D.querySelector('.main-head').innerText) && ![...D.querySelectorAll('.main [role=row] .at-fact.bad')].some(c => c.textContent === '0'));
+  await s.waitFor(D => !/Count usage|Counting/.test(D.querySelector('.main-head').innerText));
 });
 
 test('Ctrl+Alt+A brings the panel back after it was closed, and does not open a second one', T, async () => {
@@ -172,7 +170,7 @@ test('Ctrl+Alt+A brings the panel back after it was closed, and does not open a 
   await s.waitFor(D => D.querySelector('.overview-tabs'));
 });
 
-test('overview tabs: newest sessions first with the live one marked, every repo with counts, recently changed', T, async () => {
+test('overview tabs: newest sessions first with the live one marked, every repo with counts', T, async () => {
   await home();
   await s.mouse('.overview-tabs .view-tab', 'Last sessions');
   const rows = await labels('.main [role=row]');
@@ -184,8 +182,6 @@ test('overview tabs: newest sessions first with the live one marked, every repo 
   await s.mouse('.overview-tabs .view-tab', 'Repositories');
   const repos = await labels('.main [role=row]');
   for (const name of ['shop-api', 'shop-web', 'data-pipeline', 'docs-site', 'empty-repo']) assert.ok(repos.some(r => r.includes(name)), `${name} listed`);
-  await s.mouse('.overview-tabs .view-tab', 'Recently changed');
-  assert.ok((await labels('.main [role=row]')).length >= 10, 'recently changed lists assets');
   await s.mouse('.overview-tabs .view-tab', 'Last sessions');
 });
 
@@ -1521,10 +1517,10 @@ test('Fired in shows the repository name, wide and narrow', T, async () => {
   }
 });
 
-test('Description takes the free width in the Agents and Skills tables', T, async () => {
+test('Description takes the free width in the Agents table', T, async () => {
   await s.resize(1900);
   try {
-  for (const kind of ['Agents', 'Skills']) {
+  for (const kind of ['Agents']) {
     await tile(kind);
     const w = await s.ev(D => {
       const head = D.querySelector('.main .at-head');

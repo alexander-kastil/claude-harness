@@ -121,5 +121,20 @@ export function houseDescriptionFlags(description: string): string[] {
   return out;
 }
 
+/** The words of the Size card's rows and of the reference flags: what a skill's Issues tab lists. */
+export const ISSUE_WORDS = { over: 'Description past the limit', long: 'Long description', house: 'More than an index entry', body: 'SKILL.md is long', none: 'Not linked', nested: 'Two levels deep', giant: 'Size', tiny: 'Tiny' } as const;
+
+/** Every issue the skill's own page lists, as words: the description, what it carries beyond an index entry, a long SKILL.md and the reference flags. */
+export const issueWords = (r: SlimReport): string[] =>
+  [
+    r.description.level === 'over' ? ISSUE_WORDS.over : r.description.level ? ISSUE_WORDS.long : '',
+    r.description.house?.length ? ISSUE_WORDS.house : '',
+    r.body.long ? ISSUE_WORDS.body : '',
+    r.spread.giant.length ? ISSUE_WORDS.giant : '',
+    r.spread.nested.length ? ISSUE_WORDS.nested : '',
+    r.spread.orphan.length ? ISSUE_WORDS.none : '',
+    r.spread.manyTiny ? ISSUE_WORDS.tiny : '',
+  ].filter(Boolean);
+
 /** Cost of the description over the sessions it was listed in; undefined without a session count. */
 export const descCost = (tokens: number, sessions: number | undefined) => (sessions === undefined ? undefined : tokens * sessions);

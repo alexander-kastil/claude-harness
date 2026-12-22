@@ -19,6 +19,25 @@ const asked = new WeakSet<object>();
 /** The report of a skill, once the host answered; undefined before, or for a skill without a folder. */
 export const slimOf = (id: string): SlimReport | undefined => reports.get(id) || undefined;
 
+let issues: Record<string, string[]> | undefined;
+
+/** The issue words of a skill (what its Issues tab lists); undefined until the host answered, empty for a clean one. */
+export const issuesOf = (id: string): string[] | undefined => (issues ? issues[id] || [] : undefined);
+
+/** Asks for the issues of every skill with a folder, once per opened Skills page. */
+export function askIssues(page: object): void {
+  if (asked.has(page)) return;
+  asked.add(page);
+  vscode.postMessage({ type: 'slimList' });
+}
+
+/** Stores the host's answer; true when it differs from the last one. */
+export function storeIssues(m: { issues: Record<string, string[]> }): boolean {
+  const same = JSON.stringify(issues) === JSON.stringify(m.issues);
+  issues = m.issues;
+  return !same;
+}
+
 /** Asks for the report and the uses of a skill once per loaded detail; the page repaints when the answer differs. */
 export function askSlim(a: Asset): void {
   const d = state.detail;

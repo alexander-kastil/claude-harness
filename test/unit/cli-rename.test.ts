@@ -282,6 +282,46 @@ test('plugins rename rewrites the label of a root README row that links plugins/
   assert.equal(read(f.market, 'README.md'), '| Plugin | What |\n| --- | --- |\n| [new-plug](plugins/new-plug) | films |\n| [keep](plugins/keep) | x |\n');
 });
 
+test('plugins rename rewrites the descriptions of the plugin manifest and the catalog and lists bare mentions there under the path after the move', async () => {
+  const f = pluginFixture();
+  write(f.market, 'plugins/old-plug/.claude-plugin/plugin.json', JSON.stringify({ name: 'old-plug', version: '1.0.0', description: 'Run /old-plug:s or install old-plug@own; the old-plug mod.' }, null, 2));
+  write(f.market, '.claude-plugin/marketplace.json', JSON.stringify({ name: 'own', plugins: [{ name: 'old-plug', source: './plugins/old-plug', description: 'Use /old-plug:s from plugins/old-plug/ (the old-plug mod).' }, { name: 'dep', source: './plugins/dep' }] }, null, 2));
+  write(f.market, 'plugins/old-plug/hooks/bare.mjs', '// old-plug\n');
+  const r = await cli([...renameArgs, '--json', ...f.base]);
+  assert.equal(r.code, 0, r.err);
+  const o = JSON.parse(r.out) as PluginRenameOut;
+  const manifest = JSON.parse(read(f.market, 'plugins/new-plug/.claude-plugin/plugin.json'));
+  assert.equal(manifest.name, 'new-plug');
+  assert.equal(manifest.description, 'Run /new-plug:s or install new-plug@own; the old-plug mod.');
+  const entry = JSON.parse(read(f.market, '.claude-plugin/marketplace.json')).plugins[0];
+  assert.deepEqual(entry, { name: 'new-plug', source: './plugins/new-plug', description: 'Use /new-plug:s from plugins/new-plug/ (the old-plug mod).' });
+  const checks = o.changes.filter(c => c.action === 'check');
+  const m = checks.find(c => /plugins[\\/]new-plug[\\/]\.claude-plugin[\\/]plugin\.json$/.test(c.file));
+  assert.ok(m && /old-plug 1 time/.test(m.detail));
+  assert.ok(checks.some(c => /\.claude-plugin[\\/]marketplace\.json$/.test(c.file) && /old-plug 1 time/.test(c.detail)));
+  assert.ok(checks.some(c => /plugins[\\/]new-plug[\\/]hooks[\\/]bare\.mjs$/.test(c.file)));
+  assert.ok(!checks.some(c => /plugins[\\/]old-plug/.test(c.file)));
+});
+
+test('plugins rename rewrites MCP tool names and plugin folder paths in agents, skills and settings files', async () => {
+  const f = pluginFixture();
+  write(f.root, 'agents/a.md', '---\nname: a\ntools: mcp__plugin_old-plug_srv__get, mcp__plugin_old-plug_srv__*, mcp__plugin_old-plug-extra_srv__x\n---\n');
+  write(f.market, 'plugins/dep/skills/z/SKILL.md', '---\nname: z\n---\n\nCall mcp__plugin_old-plug_srv__list.\n');
+  const hook = (p: string) => ({ hooks: { Stop: [{ hooks: [{ type: 'command', command: `python ${p}/hooks/close.py` }] }] } });
+  write(f.root, 'settings.json', JSON.stringify({ enabledPlugins: { 'old-plug@own': true }, permissions: { allow: ['mcp__plugin_old-plug_srv__get', 'mcp__plugin_old-plug_srv__*'] } }, null, 2));
+  write(f.repo, '.claude/settings.local.json', JSON.stringify(hook('D:/x/plugins/old-plug'), null, 2));
+  write(f.repo, '.claude/settings.json', JSON.stringify(hook('D:\\x\\plugins\\old-plug'), null, 2));
+  const r = await cli([...renameArgs, '--json', ...f.base]);
+  assert.equal(r.code, 0, r.err);
+  assert.equal(read(f.root, 'agents/a.md'), '---\nname: a\ntools: mcp__plugin_new-plug_srv__get, mcp__plugin_new-plug_srv__*, mcp__plugin_old-plug-extra_srv__x\n---\n');
+  assert.match(read(f.market, 'plugins/dep/skills/z/SKILL.md'), /mcp__plugin_new-plug_srv__list/);
+  const s = JSON.parse(read(f.root, 'settings.json'));
+  assert.deepEqual(s.enabledPlugins, { 'new-plug@own': true });
+  assert.deepEqual(s.permissions.allow, ['mcp__plugin_new-plug_srv__get', 'mcp__plugin_new-plug_srv__*']);
+  assert.equal(JSON.parse(read(f.repo, '.claude/settings.local.json')).hooks.Stop[0].hooks[0].command, 'python D:/x/plugins/new-plug/hooks/close.py');
+  assert.equal(JSON.parse(read(f.repo, '.claude/settings.json')).hooks.Stop[0].hooks[0].command, 'python D:\\x\\plugins\\new-plug/hooks/close.py');
+});
+
 test('plugins rename exits 1 when the plugin is gone or the new name exists, 2 without --from', async () => {
   const f = pluginFixture();
   assert.equal((await cli([...renameArgs, ...f.base])).code, 0);
@@ -351,34 +391,34 @@ test('skills rename keeps a bare `name` that is the sibling skill\'s own leaf fi
 test('skills rename never rewrites a changelog, a task log or a backup folder, and lists the changelog and task log', async () => {
   const root = skillFixture();
   write(root, 'skills/user/CHANGELOG.md', 'Added old-skill/references/a.md.\n');
-  write(root, 'skills/user/tasks/log.md', 'Ran plug:old-skill.\n');
+  write(root, 'skills/user/.tasks/log.md', 'Ran plug:old-skill.\n');
   write(root, 'skills/.skill-sync-backups/2026/skills/user/SKILL.md', 'plug:old-skill\n');
   write(root, 'skills/repo-sync-backups/x/SKILL.md', 'plug:old-skill\n');
   const r = await cli(['skills', 'rename', '--from', 'old-skill', '--to', 'new-skill', '--json', '--root', root]);
   assert.equal(r.code, 0, r.err);
   const o = JSON.parse(r.out) as SkillsOut;
   assert.equal(read(root, 'skills/user/CHANGELOG.md'), 'Added old-skill/references/a.md.\n');
-  assert.equal(read(root, 'skills/user/tasks/log.md'), 'Ran plug:old-skill.\n');
+  assert.equal(read(root, 'skills/user/.tasks/log.md'), 'Ran plug:old-skill.\n');
   assert.equal(read(root, 'skills/.skill-sync-backups/2026/skills/user/SKILL.md'), 'plug:old-skill\n');
   assert.equal(read(root, 'skills/repo-sync-backups/x/SKILL.md'), 'plug:old-skill\n');
   assert.ok(o.changes.some(c => c.action === 'check' && c.file === 'skills/user/CHANGELOG.md'));
-  assert.ok(o.changes.some(c => c.action === 'check' && c.file === 'skills/user/tasks/log.md'));
+  assert.ok(o.changes.some(c => c.action === 'check' && c.file === 'skills/user/.tasks/log.md'));
   assert.ok(!o.changes.some(c => /backups/.test(c.file)));
 });
 
 test('plugins rename never rewrites a changelog, a task log or a skill-sync backup, and lists the changelog and task log', async () => {
   const f = pluginFixture();
   write(f.root, 'skills/CHANGELOG.md', 'Used old-plug:s.\n');
-  write(f.root, 'skills/x/tasks/t.md', 'Used old-plug:s.\n');
+  write(f.root, 'skills/x/.tasks/t.md', 'Used old-plug:s.\n');
   write(f.root, 'skills/.skill-sync-backups/b/SKILL.md', 'Used old-plug:s.\n');
   const r = await cli([...renameArgs, '--json', ...f.base]);
   assert.equal(r.code, 0, r.err);
   const o = JSON.parse(r.out) as PluginRenameOut;
   assert.equal(read(f.root, 'skills/CHANGELOG.md'), 'Used old-plug:s.\n');
-  assert.equal(read(f.root, 'skills/x/tasks/t.md'), 'Used old-plug:s.\n');
+  assert.equal(read(f.root, 'skills/x/.tasks/t.md'), 'Used old-plug:s.\n');
   assert.equal(read(f.root, 'skills/.skill-sync-backups/b/SKILL.md'), 'Used old-plug:s.\n');
   assert.ok(o.changes.some(c => c.action === 'check' && c.file.endsWith('CHANGELOG.md')));
-  assert.ok(o.changes.some(c => c.action === 'check' && /tasks/.test(c.file)));
+  assert.ok(o.changes.some(c => c.action === 'check' && /\.tasks/.test(c.file)));
   assert.ok(!o.changes.some(c => /skill-sync-backups/.test(c.file)));
 });
 

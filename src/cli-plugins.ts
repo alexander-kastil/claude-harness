@@ -90,7 +90,10 @@ function rewriteMentions(text: string, old: string, to: string, market: string, 
   // `old:name` is this plugin's only when name is a skill, agent or command it ships; another plugin of the same name keeps its own.
   if (shipped.length) sub(new RegExp(`(?<![\\w.-])${o}:(?=(?:${shipped.map(escape).join('|')})(?![\\w-]))`, 'g'), `${to}:`);
   sub(new RegExp(`(?<![\\w.-])${o}@${escape(market)}(?![\\w-])`, 'g'), `${to}@${market}`);
-  sub(new RegExp(`(?<![\\w.-])plugins/${o}(?![\\w.-])`, 'g'), `plugins/${to}`);
+  // A path to the plugin folder with either separator; in JSON text a backslash is escaped, so a run of them counts as one.
+  text = text.replace(new RegExp(`(?<![\\w.-])plugins([\\\\/]+)${o}(?![\\w.-])`, 'g'), (_m, sep: string) => (hits++, `plugins${sep}${to}`));
+  // The MCP tool names of the plugin's servers: mcp__plugin_<old>_<server>__<tool>, also the wildcard form.
+  sub(new RegExp(`mcp__plugin_${o}_(?=[A-Za-z0-9])`, 'g'), `mcp__plugin_${to}_`);
   if (links) {
     text = text.replace(new RegExp(`\\]\\((\\./)?${o}(?=[/)#])`, 'g'), (_m, dot: string | undefined) => (hits++, `](${dot ?? ''}${to}`));
   }
@@ -208,9 +211,12 @@ function pluginsRename(a: Args, io: Io): number {
   const texts = new Set<string>([
     ...['skills', 'agents', 'rules', 'commands'].flatMap(d => mdUnder(path.join(root, d))),
     path.join(root, 'CLAUDE.md'),
-    ...repos.flatMap(r => [path.join(r, 'CLAUDE.md'), ...mdUnder(path.join(r, '.claude'))]),
+    // The settings files: permission lists name the MCP tools, hook commands run scripts of the plugin folder.
+    ...['settings.json', 'settings.local.json'].map(f => path.join(root, f)),
+    ...repos.flatMap(r => [path.join(r, 'CLAUDE.md'), ...mdUnder(path.join(r, '.claude')), ...['settings.json', 'settings.local.json'].map(f => path.join(r, '.claude', f))]),
     ...mdUnder(market.location),
-    ...codeUnder(dir).filter(f => f !== manifest),
+    ...codeUnder(dir),
+    catalogFile,
     ...catalog.flatMap(p => {
       if (p.name === old || p.name === to || typeof p.source !== 'string') return [];
       const d = path.resolve(market.location, p.source);
@@ -223,16 +229,23 @@ function pluginsRename(a: Args, io: Io): number {
   const shipped = [...new Set([...names('skills', true), ...names('agents', false), ...names('commands', false)])];
   const bare = new RegExp(`(?<![\\w.-])${escape(old)}(?![\\w-])`, 'g');
   const plugins = path.dirname(dir).toLowerCase();
+  // A check row names the file where it lives after the rename.
+  const after = (f: string) => (moves && own(f) ? path.join(target, path.relative(dir, f)) : f);
   const checks: SkillChange[] = [];
   for (const file of texts) {
     if (!fs.existsSync(file) || !fs.statSync(file).isFile()) continue;
     const folder = path.dirname(file).toLowerCase();
     const links = /\.md$/i.test(file) && (folder === plugins || folder === path.resolve(market.location).toLowerCase());
-    const original = fs.readFileSync(file, 'utf8');
-    const { text, hits } = isHistory(file) ? { text: original, hits: 0 } : rewriteMentions(original, old, to, marketName, links, own(file) && !/\.md$/i.test(file), shipped);
-    if (hits) edits.push({ file, text, detail: `${hits} mention${hits > 1 ? 's' : ''} of ${old}` });
+    // The manifest and the catalog already carry an edit above: the text rewrite continues from it.
+    const pending = edits.find(e => e.file === file);
+    const original = pending?.text ?? fs.readFileSync(file, 'utf8');
+    const { text, hits } = isHistory(file) ? { text: original, hits: 0 } : rewriteMentions(original, old, to, marketName, links, own(file) && !/\.md$/i.test(file) && file !== manifest, shipped);
+    if (hits && pending) {
+      pending.text = text;
+      pending.detail += `, ${hits} mention${hits > 1 ? 's' : ''} of ${old}`;
+    } else if (hits) edits.push({ file, text, detail: `${hits} mention${hits > 1 ? 's' : ''} of ${old}` });
     const at = text.split(/\r?\n/).flatMap((l, i) => (l.match(bare) ?? []).map(() => i + 1));
-    if (at.length) checks.push({ action: 'check', file, detail: `still mentions ${old} ${at.length} time${at.length > 1 ? 's' : ''}, line${at.length > 1 ? 's' : ''} ${[...new Set(at)].join(', ')}` });
+    if (at.length) checks.push({ action: 'check', file: after(file), detail: `still mentions ${old} ${at.length} time${at.length > 1 ? 's' : ''}, line${at.length > 1 ? 's' : ''} ${[...new Set(at)].join(', ')}` });
   }
 
   // Every backup first: a failure there writes nothing.

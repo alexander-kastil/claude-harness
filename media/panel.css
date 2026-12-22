@@ -2852,8 +2852,10 @@ table.grid .cell {
   box-shadow: 0 8px 24px var(--vscode-widget-shadow, rgba(0, 0, 0, 0.35));
 }
 
+/* Columns although it is no table: icon, name, source, action; every row's source starts at the same x. */
 .suggest-item {
-  display: flex;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) minmax(0, 42%) 72px;
   align-items: center;
   gap: 8px;
   padding: 5px 8px;
@@ -2862,15 +2864,25 @@ table.grid .cell {
 }
 
 .suggest-item .name {
-  flex: 1;
+  grid-column: 2;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+.suggest-item .tag {
+  grid-column: 3;
+  justify-self: start;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .suggest-item .desc {
-  flex: none;
+  grid-column: 4;
+  text-align: right;
   font-size: 11px;
   font-variant-numeric: tabular-nums;
   opacity: 0.75;
@@ -8492,9 +8504,6 @@ button.bh-step-chev:hover {
   white-space: pre-wrap;
 }
 
-.security-open {
-  margin-left: 8px;
-}
 /* end security */
 
 /* sync-tools */

@@ -121,7 +121,7 @@ def pointers(text, root):
             if not os.path.exists(p):
                 missing.append(p)
             continue
-        if "/" not in p or p.endswith("-") or p in ("tasks/todo.md", "tasks/lessons.md"):
+        if "/" not in p or p.endswith("-") or p in (".tasks/todo.md", ".tasks/lessons.md"):
             continue
         rel = p[2:] if p.startswith("./") else p
         if not os.path.exists(os.path.join(root, rel)):

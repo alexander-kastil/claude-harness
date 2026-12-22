@@ -1774,7 +1774,7 @@ export interface PointerToken {
   kind: 'path' | 'skill' | 'agent';
 }
 
-const SKIP_POINTERS = new Set(['tasks/todo.md', 'tasks/lessons.md']);
+const SKIP_POINTERS = new Set(['.tasks/todo.md', '.tasks/lessons.md']);
 
 const isPathToken = (p: string) =>
   !SKIP_POINTERS.has(p) &&

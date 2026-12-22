@@ -44,7 +44,7 @@ the standard gives it. Nothing is deleted before its facts have a home.
 
 - Product: [templates/CLAUDE.product.md](templates/CLAUDE.product.md). `{{summary}}` is one to three
   sentences, `{{tree}}` the top folders with one phrase each, `{{detail_rows}}` one row per rules
-  file, skill or doc plus the `tasks/` row, `{{hard_rules}}` the repo-only rules as one `- ` line each
+  file, skill or doc plus the `.tasks/` row, `{{hard_rules}}` the repo-only rules as one `- ` line each
   (`- None yet.` when there are none), `{{harness_block}}` is
   [templates/harness-block.md](templates/harness-block.md) and `{{working_method}}` is
   [templates/working-method.md](templates/working-method.md), both verbatim.

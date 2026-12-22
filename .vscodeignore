@@ -19,7 +19,8 @@ node_modules/**
 !node_modules/@vscode/codicons/dist/codicon.ttf
 .time/**
 agent-instructions/**
-tasks/**
+.tasks/**
+.work/**
 .claude/**
 scripts/**
 assets/films/**

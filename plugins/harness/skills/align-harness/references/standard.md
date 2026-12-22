@@ -13,7 +13,7 @@ What a repo's harness holds, where each kind of instruction lives, and what neve
 | Facts an agent needs for one area: commands, ports, paths, architecture, conventions, the owner agent | `.claude/rules/<area>.md` with `paths:` frontmatter |
 | Deploy and docs facts that span areas | `.claude/rules/<topic>.md` without `paths:` |
 | Procedures only this repo has (brand, data, test conventions) | `.claude/skills/<repo-skill>/` |
-| Plan and corrections | `tasks/todo.md`, `tasks/lessons.md` |
+| Plan and corrections | `.tasks/todo.md`, `.tasks/lessons.md` |
 | Hooks only this repo has | `.claude/hooks/`, wired in `.claude/settings.json` |
 
 ## Root CLAUDE.md
@@ -22,7 +22,7 @@ What a repo's harness holds, where each kind of instruction lives, and what neve
 - Product repo, sections in this order: `Project`, `Where the detail lives`, `Harness`, `Hard Rules`, `Working Method` (`templates/CLAUDE.product.md`).
 - Class repo (`demos/` and `labs/` at the root): `Layout`, `Hard Rules`, `Working Method` in this order and `Harness` anywhere; `Brand Voice` and `Where the detail lives` may sit between them. A new class repo from `create-class`'s `init-class-repo` keeps the portable sections in `AGENTS.md` (`Layout`, `Brand Voice`, `Hard Rules`, read by every agent harness) and the Claude-only `Harness` and `Working Method` in `CLAUDE.md` after its `@AGENTS.md` line; both checks read the import expanded.
 - `Harness` is the one sentence of `templates/harness-block.md`, verbatim. `Working Method` holds the bullets of `templates/working-method.md` verbatim and in this order; a repo-only working rule is one more bullet.
-- `Project` is one to three sentences plus the folder tree; every folder under `src/` is named and every `src/<name>` named exists. `Where the detail lives` is a table of topic and location, with the `tasks/` row.
+- `Project` is one to three sentences plus the folder tree; every folder under `src/` is named and every `src/<name>` named exists. `Where the detail lives` is a table of topic and location, with the `.tasks/` row.
 - `Hard Rules` holds only rules this repo adds, one line each: ports and servers the owner runs, where schema scripts live, which browser tool, which paths are generated, product invariants. A rule that only restates a house rule or an orchestration rule goes (list below); a rule that adds a repo detail to one keeps the detail.
 - No inventory: no agent or tool table, no MCP server list, no dev commands; commands go to the rules file of their area.
 - At most 120 lines, no em dashes, relative links, every path it names exists.
@@ -36,7 +36,7 @@ Remove the repo line when it says only this:
 - No documentation unless asked in that message.
 - Do not delete files unless asked; "clear" means edit.
 - No em dashes in generated text.
-- Learnings go to `tasks/lessons.md`; no auto-memory.
+- Learnings go to `.tasks/lessons.md`; no auto-memory.
 - Parallelize independent work.
 - Answer with the essentials; no recap.
 - Search `~/.claude/skills/` and `.claude/skills/` before acting; the directory wins; never copy a global skill.

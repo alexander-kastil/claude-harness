@@ -4,9 +4,11 @@ description: >-
   Generate a Mermaid sequence diagram from a Claude Code conversation session, showing user prompts,
   tool calls, and sub-agent activity, or trace a claude.ai chat (a share link or the owner's chat
   history) to its tool calls and draw its process diagram. Use when reviewing a session, generating a
-  visual summary of what happened, or sharing conversation flow documentation. Triggers on "examine
-  this claude.ai conversation", "claude.ai/share link", "all calls used for this task", "historic
-  similar chats", "process diagram of the chat".
+  visual summary of what happened, or sharing conversation flow documentation, or build a showcase
+  artifact of what a session or skill produced. Triggers on "examine this claude.ai conversation",
+  "claude.ai/share link", "all calls used for this task", "historic similar chats", "process diagram
+  of the chat", "comic chat artifact of the session", "showcase what the skill does", "session recap
+  artifact".
 ---
 
 # Visualize Conversation Skill
@@ -60,6 +62,12 @@ sequenceDiagram
 | You arrive with | Read |
 |---|---|
 | Which tool calls did this claude.ai chat (or share link) make, and how did earlier chats on the same task run? | [`references/claude-ai-chats.md`](references/claude-ai-chats.md) |
+
+### When the result is a showcase page for other people
+
+| You arrive with | Read |
+|---|---|
+| How do I present what this session or skill produced as a page others will look at? | [`references/session-showcase.md`](references/session-showcase.md) |
 
 ## Delete Session Data
 

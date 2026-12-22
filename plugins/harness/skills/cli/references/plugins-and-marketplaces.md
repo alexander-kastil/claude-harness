@@ -20,5 +20,21 @@ marketplaces and update an installed plugin. Writing commands run for real unles
 only in a marketplace that already keeps category folders, where `--category` is required; elsewhere it is dropped), adds the
 entry to the marketplace's `marketplace.json`, installs `<name>@<market>` for the user, and with
 `--retire` retires every copy of the chosen items (backed up under `~/.claude/repo-sync-backups/<stamp>/`).
-A repo whose `CLAUDE.md` keeps its copies stays; `kept` says why. If the install fails, the plugin
-folder and its marketplace entry are removed again and nothing is retired.
+A repo that keeps its copies (it has `demos/` and `labs/`, or its `CLAUDE.md` says copies are kept) stays; `kept` says why.
+When the owner asked to move the skill, take that copy out afterwards with `skills remove --name <n> --repo <dir>`.
+If the install fails, the plugin folder and its marketplace entry are removed again and nothing is retired.
+
+## A repo skill into a new local marketplace
+
+1. An empty folder is no marketplace, and `hunt` takes only a registered directory marketplace: write
+   `<dir>/.claude-plugin/marketplace.json` (`name`, `owner.name`, `plugins: []`), then `claude plugin marketplace add <dir>`.
+2. A plugin name is lowercase letters, digits, dots, dashes or underscores; `hunt plan` reports any other as a
+   `problems` row. Take the kebab-case form of the owner's name (`DevOpsThomas` becomes `devops-thomas`) and say so once.
+3. `hunt create --name <p> --skills <s> --market <m> --repo <dir>`, then `skills remove --name <s> --repo <dir>`
+   when `kept` names the repo.
+4. "Install it here" means the repo: `claude plugin uninstall <p>@<m> --scope user`, then
+   `add <p>@<m> --scope repo --repo <dir>`, which enables it in the repo's `.claude/settings.json`.
+5. A private remote, when asked: `git init -b main`, commit, `gh repo create <owner>/<name> --private --source . --remote origin --push`.
+
+Proven 2026-12-17: `create-issue-thomas` from claude-code-masterclass into `thomas-marktplace`, plugin `devops-thomas`;
+every call `applied: true`, the repo's settings show `devops-thomas@thomas-marktplace: true`, the remote reports `PRIVATE`.

@@ -394,6 +394,8 @@ export type ToHost =
   | ({ type: 'slimAsset'; id: string } & Answer)
   /** The size and spread report of a skill. */
   | { type: 'slim'; id: string }
+  /** The issues of every skill with a folder, for the Skills page's Issues column. */
+  | { type: 'slimList' }
   /** Starts Claude on one finding of a skill's Size card; asks first like slimAsset. */
   | ({ type: 'resolveFinding'; id: string; finding: 'description' | 'house' | 'body' } & Answer)
   /** Asks for the keys a server's config references and stores them as Windows user variables. */
@@ -563,6 +565,8 @@ export type ToWebview =
   | { type: 'usageTotals'; kind: string; totals?: Record<string, UsageTotal>; built?: false }
   /** For `slim`: the report, or none when the id is not a skill with a folder. */
   | { type: 'slim'; id: string; report?: SlimReport }
+  /** For `slimList`: the issue words of each skill that has any, by skill id. */
+  | { type: 'slimList'; issues: Record<string, string[]> }
   /** For `drawing` and `drawAsset`: the drawing of the element's current source (a skill's SKILL.md), or none; `running` while Claude draws, `error` when the run failed. */
   | { type: 'drawing'; id: string; svg?: string; running?: boolean; error?: string }
   | { type: 'hunt'; info: HuntInfo }

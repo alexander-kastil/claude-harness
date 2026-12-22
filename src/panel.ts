@@ -209,6 +209,8 @@ export interface PanelHost {
   drawAsset?(id: string, answer: Answer, ask: (c: Confirm) => void, started: (id: string) => void, done: (id: string, result: { svg: string } | { error: string }) => void): Promise<void>;
   /** The size and spread of a skill, measured from its files. */
   slim?(id: string): SlimReport | undefined;
+  /** The issue words of every skill with a folder that has any, by skill id. */
+  slimList?(): Record<string, string[]>;
   /** Consolidates a repo skill into global or its plugin: always asks in the panel, then retires, moves, opens the diff editor or starts Claude on the merge. */
   consolidateAsset?(id: string, answer: Answer & { target?: string; route?: ConsolidateRoute }, ask: (c: Confirm) => void): Promise<void>;
   /** Opens a terminal with Claude started on the agent, skill or command. */
@@ -1214,6 +1216,16 @@ export class HarnessPanel {
             to('svg' in result ? { type: 'drawing', id, svg: result.svg } : { type: 'drawing', id, error: result.error });
           }
         );
+        return;
+      }
+      case 'slimList': {
+        let issues: Record<string, string[]> = {};
+        try {
+          issues = this.host.slimList?.() ?? {};
+        } catch {
+          issues = {};
+        }
+        this.post({ type: 'slimList', issues });
         return;
       }
       case 'slim': {
